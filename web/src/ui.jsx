@@ -39,39 +39,51 @@ export function ToastHost({ children, bottom = 100 }) {
   return (
     <ToastCtx.Provider value={show}>
       {children}
-      <div aria-live="polite" aria-atomic="true">
-        {msg && (
-          <div className="toast" role="status" style={{ bottom }} key={msg}>
-            {msg}
-          </div>
-        )}
-      </div>
+      {msg && (
+        <div className="toast" style={{ bottom: `calc(${bottom}px + env(safe-area-inset-bottom, 0px))` }} key={msg} role="status" aria-live="polite">
+          {msg}
+        </div>
+      )}
     </ToastCtx.Provider>
   )
 }
 
 // ---------------- Sheet (bottom sheet / markaziy modal) ----------------
 export function Sheet({ title, onClose, children, center = false, wide = false }) {
+  const boxRef = useRef(null)
   const titleId = useId()
-  const sheetRef = useRef(null)
-
   useEffect(() => {
-    const prevFocus = document.activeElement
-    const onKey = (e) => e.key === 'Escape' && onClose && onClose()
+    const box = boxRef.current
+    const prevActive = document.activeElement
+    const focusables = () => {
+      if (!box) return []
+      return Array.from(box.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]):not([type="date"]):not([aria-hidden="true"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )).filter((el) => el.offsetParent !== null && !el.closest('[aria-hidden="true"]'))
+    }
+    const onKey = (e) => {
+      if (e.key === 'Escape' && onClose) { onClose(); return }
+      if (e.key !== 'Tab') return
+      const f = focusables()
+      if (!f.length) { e.preventDefault(); return }
+      const first = f[0]
+      const last = f[f.length - 1]
+      const cur = document.activeElement
+      if (e.shiftKey && (cur === first || cur === box || !box.contains(cur))) { e.preventDefault(); last.focus() }
+      else if (!e.shiftKey && (cur === last || !box.contains(cur))) { e.preventDefault(); first.focus() }
+    }
     window.addEventListener('keydown', onKey)
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    const el = sheetRef.current
-    if (el) {
-      const target = el.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])') || el
-      try { target.focus({ preventScroll: true }) } catch { /* ignore */ }
-    }
+    // fokus varaq ichiga
+    const f0 = focusables()[0]
+    if (f0) { try { f0.focus({ preventScroll: true }) } catch (err) { /* jim */ } }
+    else if (box) { try { box.focus({ preventScroll: true }) } catch (err) { /* jim */ } }
     return () => {
       window.removeEventListener('keydown', onKey)
       document.body.style.overflow = prev
-      if (prevFocus && typeof prevFocus.focus === 'function') {
-        try { prevFocus.focus({ preventScroll: true }) } catch { /* ignore */ }
-      }
+      // fokusni ochilishdan oldingi elementga qaytarish
+      try { if (prevActive && prevActive.focus) prevActive.focus({ preventScroll: true }) } catch (err) { /* jim */ }
     }
   }, [onClose])
 
@@ -80,14 +92,7 @@ export function Sheet({ title, onClose, children, center = false, wide = false }
       className={'ovl' + (center ? ' center' : '')}
       onMouseDown={(e) => e.target === e.currentTarget && onClose && onClose()}
     >
-      <div
-        ref={sheetRef}
-        tabIndex={-1}
-        className={'sheet' + (wide ? ' wide' : '')}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-      >
+      <div className={'sheet' + (wide ? ' wide' : '')} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={boxRef}>
         <div className="sheet-head">
           <b id={titleId}>{title}</b>
           <button type="button" className="icbtn" onClick={onClose} aria-label="Yopish">
@@ -97,37 +102,6 @@ export function Sheet({ title, onClose, children, center = false, wide = false }
         <div className="sheet-body">{children}</div>
       </div>
     </div>
-  )
-}
-
-export function ConfirmSheet({
-  open,
-  title = 'Tasdiqlang',
-  message,
-  confirmLabel = 'Ha, tasdiqlayman',
-  cancelLabel = 'Bekor qilish',
-  danger = true,
-  onConfirm,
-  onCancel,
-}) {
-  if (!open) return null
-  return (
-    <Sheet title={title} onClose={onCancel} center>
-      {message && <p className="confirm-msg">{message}</p>}
-      <div className="btnrow">
-        <button type="button" className="btn ghost" style={{ flex: 1 }} onClick={onCancel}>
-          {cancelLabel}
-        </button>
-        <button
-          type="button"
-          className={'btn ' + (danger ? 'danger' : 'primary')}
-          style={{ flex: 1 }}
-          onClick={onConfirm}
-        >
-          {confirmLabel}
-        </button>
-      </div>
-    </Sheet>
   )
 }
 
@@ -141,7 +115,7 @@ export function Loading({ text = 'Yuklanmoqda…' }) {
   )
 }
 
-export function ErrorState({ title = "Ma'lumot yuklanmadi", text, onRetry, action }) {
+export function ErrorState({ text, onRetry, title = "Ma'lumot yuklanmadi", action }) {
   return (
     <div className="state">
       <div className="stateico err">
@@ -149,12 +123,12 @@ export function ErrorState({ title = "Ma'lumot yuklanmadi", text, onRetry, actio
       </div>
       <b>{title}</b>
       <small>{text || "Server bilan aloqa yo'q. Qayta urinib ko'ring."}</small>
-      {action}
       {onRetry && (
-        <button type="button" className="btn primary" onClick={onRetry}>
+        <button type="button" className="btn primary sm errretry" onClick={onRetry}>
           <Icon name="i-refresh" /> Qayta urinish
         </button>
       )}
+      {action}
     </div>
   )
 }
@@ -174,6 +148,33 @@ export function Empty({ icon = 'i-box', title, text, children }) {
 
 export function Badge({ cls = 'gray', children }) {
   return <span className={'bg ' + cls}>{children}</span>
+}
+
+// Tasdiqlash oynasi (window.confirm o'rniga — o'zbekcha tugmalar bilan)
+export function useConfirm() {
+  const [req, setReq] = useState(null)
+  const confirm = useCallback(
+    (opts) => new Promise((resolve) => setReq({ ...(opts || {}), resolve })),
+    [],
+  )
+  const close = (val) => {
+    if (req) req.resolve(val)
+    setReq(null)
+  }
+  const node = req ? (
+    <Sheet title={req.title || 'Tasdiqlash'} onClose={() => close(false)} center>
+      <div className="confirmtext">{req.text}</div>
+      <div className="btnrow">
+        <button type="button" className="btn ghost" onClick={() => close(false)}>
+          {req.cancelLabel || "Yo'q"}
+        </button>
+        <button type="button" className={'btn ' + (req.danger ? 'danger-solid' : 'primary')} onClick={() => close(true)}>
+          {req.okLabel || 'Ha'}
+        </button>
+      </div>
+    </Sheet>
+  ) : null
+  return [confirm, node]
 }
 
 // Sana maydoni: har doim kk.oo.yyyy ko'rinishida (brauzer tilidan qat'i nazar).
@@ -236,6 +237,7 @@ export function DateInput({ value, onChange, placeholder = 'kk.oo.yyyy', ...rest
   }
 
   return (
+    <>
     <div className="dateinp">
       <input
         {...rest}
@@ -270,7 +272,36 @@ export function DateInput({ value, onChange, placeholder = 'kk.oo.yyyy', ...rest
           onChange(e.target.value || '')
         }}
       />
-      {bad && <div className="fld-err" role="alert">Sana noto'g'ri</div>}
     </div>
+    {bad && <div className="fielderr" role="alert">{"Sana noto'g'ri. Kk.oo.yyyy ko'rinishida kiriting."}</div>}
+    </>
   )
+}
+
+// <label> larni yonidagi maydon bilan bog'laydi (htmlFor/id) — barcha formalar uchun (6.3).
+// DOM darajasida bir marta ishlaydi va yangi maydonlar paydo bo'lganda takrorlanadi.
+let _fldSeq = 0
+function _wireLabels(root) {
+  (root || document).querySelectorAll('.fld').forEach((f) => {
+    const lb = f.querySelector(':scope > label')
+    if (!lb || lb.htmlFor) return
+    const el = f.querySelector('input:not([type="hidden"]), select, textarea')
+    if (!el) return
+    if (!el.id) el.id = 'bfld-' + (++_fldSeq)
+    lb.htmlFor = el.id
+  })
+}
+export function useFieldLabels() {
+  useEffect(() => {
+    _wireLabels(document)
+    if (typeof MutationObserver === 'undefined') return undefined
+    let queued = false
+    const mo = new MutationObserver(() => {
+      if (queued) return
+      queued = true
+      Promise.resolve().then(() => { queued = false; _wireLabels(document) })
+    })
+    mo.observe(document.body, { childList: true, subtree: true })
+    return () => mo.disconnect()
+  }, [])
 }

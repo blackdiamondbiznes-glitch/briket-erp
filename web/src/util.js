@@ -45,9 +45,20 @@ export function fmtDateTime(iso) {
   return `${parts.day}.${parts.month}.${parts.year} · ${parts.hour}:${parts.minute}`
 }
 
-const TASHKENT_ISO = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent' })
+// Bugungi sana — doim Asia/Tashkent (UTC+05:00) bo'yicha (server bilan bir xil),
+// qurilma vaqt zonasi boshqacha bo'lsa ham.
+const TASHKENT_DATE = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Tashkent', year: 'numeric', month: '2-digit', day: '2-digit',
+})
 export function todayInput() {
-  return TASHKENT_ISO.format(new Date())
+  try {
+    const p = Object.fromEntries(TASHKENT_DATE.formatToParts(new Date()).map((x) => [x.type, x.value]))
+    return `${p.year}-${p.month}-${p.day}`
+  } catch (e) {
+    const d = new Date()
+    const p = (x) => String(x).padStart(2, '0')
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+  }
 }
 
 export const ORDER_STATUS = {

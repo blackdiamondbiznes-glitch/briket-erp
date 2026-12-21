@@ -1,8 +1,8 @@
 // ADMIN PANEL — Briket ERP
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, errText } from './api'
 import { productImages } from './Gallery'
-import { ConfirmSheet, DateInput, Empty, ErrorState, Icon, Loading, Logo, Sheet, ToastHost, useToast } from './ui'
+import { DateInput, Empty, ErrorState, Icon, Loading, Logo, Sheet, ToastHost, useConfirm, useFieldLabels, useToast } from './ui'
 import { NakladnoyBody } from './Nakladnoy'
 import {
   batchStatus, copyText, daysWord, dmy, fmt, fmtDateTime, loadLS, mln, orderStatus, saveLS, som, spaLink, todayInput,
@@ -33,12 +33,16 @@ function useData(loader, deps = []) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(true)
+  // loader har renderda eng so'nggi prop/state larni ko'rsin (eskirgan closure bo'lmasin);
+  // qachon qayta yuklash kerakligini faqat `deps` belgilaydi.
+  const loaderRef = useRef(loader)
+  loaderRef.current = loader
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
-      const r = await loader()
+      const r = await loaderRef.current()
       setData(r)
     } catch (e) {
       setError(errText(e))
@@ -52,16 +56,58 @@ function useData(loader, deps = []) {
   return { data, error, loading, reload: load, setData }
 }
 
+/**
+ * Tor ekranda jadval kartaga aylanadi: har bir katakka ustun nomi (data-label) yoziladi.
+ * CSS: @media (max-width: 700px) .tbl.resp — karta ko'rinishi.
+ */
+function useResponsiveTables() {
+  useEffect(() => {
+    const root = document.querySelector('.amain')
+    if (!root) return undefined
+    const apply = () => {
+      root.querySelectorAll('table.tbl').forEach((t) => {
+        const heads = Array.from(t.querySelectorAll(':scope > thead > tr > th')).map((th) => th.textContent.trim())
+        if (!heads.length) return
+        if (!t.classList.contains('resp')) t.classList.add('resp')
+        t.querySelectorAll(':scope > tbody > tr').forEach((tr) => {
+          Array.from(tr.children).forEach((td, i) => {
+            const label = heads[i] || ''
+            if (td.getAttribute('data-label') !== label) td.setAttribute('data-label', label)
+          })
+        })
+      })
+    }
+    apply()
+    if (typeof MutationObserver === 'undefined') return undefined
+    let queued = false
+    const mo = new MutationObserver(() => {
+      if (queued) return
+      queued = true
+      Promise.resolve().then(() => { queued = false; apply() })
+    })
+    mo.observe(root, { childList: true, subtree: true })
+    return () => mo.disconnect()
+  }, [])
+}
+
 function AdminInner() {
+  useFieldLabels()
+  useResponsiveTables()
+  const [navOpen, setNavOpen] = useState(false)
   const [section, setSection] = useState(() => loadLS('bd_admin_section', 'boshqaruv'))
   const [sotuvSub, setSotuvSub] = useState('orders')
   const [newCount, setNewCount] = useState(0)
-  const [mobMenuOpen, setMobMenuOpen] = useState(false)
 
   const goto = (key) => {
     setSection(key)
+    setNavOpen(false)
     saveLS('bd_admin_section', key)
-    setMobMenuOpen(false)
+    // Bo'lim almashganda yangi sahifa boshidan ko'rinsin (mobil navigatsiya varag'idan keyin ayniqsa muhim)
+    try {
+      window.scrollTo(0, 0)
+    } catch (e) {
+      /* eski WebView — muhim emas */
+    }
   }
   const gotoOrders = () => {
     setSotuvSub('orders')
@@ -101,17 +147,25 @@ function AdminInner() {
               <Logo kind="w" />
               <b>BLACK DIAMOND<i>BRIKET ERP</i></b>
             </div>
-            <a className="anav asb-back" {...spaLink('/yuk')}>
+            <a className="anav asb-back" {...spaLink('/yuk')} aria-label="Yuk xati ilovasiga qaytish">
               <Icon name="i-back" />
-              Yuk xati
+              <span className="lbl">Yuk xati</span>
             </a>
-            {SECTIONS.map((s) => (
-              <button type="button" key={s.key} className={'anav' + (section === s.key ? ' on' : '')} onClick={() => goto(s.key)}>
-                <Icon name={s.icon} />
-                {s.label}
-                {s.key === 'sotuv' && newCount > 0 && <i className="nb">{newCount}</i>}
-              </button>
-            ))}
+            <button type="button" className="anav-toggle" onClick={() => setNavOpen(true)} aria-haspopup="dialog">
+              <Icon name={sec.icon} />
+              <span className="lbl">{sec.label}</span>
+              {newCount > 0 && <i className="nb">{newCount}</i>}
+              <Icon name="i-chev" className="chev" />
+            </button>
+            <div className="anav-list">
+              {SECTIONS.map((s) => (
+                <button type="button" key={s.key} className={'anav' + (section === s.key ? ' on' : '')} onClick={() => goto(s.key)}>
+                  <Icon name={s.icon} />
+                  {s.label}
+                  {s.key === 'sotuv' && newCount > 0 && <i className="nb">{newCount}</i>}
+                </button>
+              ))}
+            </div>
             <div className="asb-user">
               <span className="av">QB</span>
               <div>
@@ -122,17 +176,6 @@ function AdminInner() {
           </aside>
 
           <main className="amain">
-            <div className="mob-admin-bar">
-              <button type="button" className="mob-sec-btn" onClick={() => setMobMenuOpen(true)}>
-                <Icon name={sec.icon} />
-                <span className="mob-sec-lbl">{sec.label}</span>
-                {newCount > 0 && <span className="nb">{newCount}</span>}
-                <Icon name="i-chev" className="chev" />
-              </button>
-              <a className="btn ghost sm" {...spaLink('/yuk')}>
-                <Icon name="i-back" /> Yuk xati
-              </a>
-            </div>
             <div className="atop">
               <h3>{sec.title}</h3>
               <div className="aext">
@@ -154,25 +197,21 @@ function AdminInner() {
             </div>
           </main>
         </div>
-        {mobMenuOpen && (
-          <Sheet title="Bo'limlar" onClose={() => setMobMenuOpen(false)}>
-            <div className="mob-nav-list">
-              {SECTIONS.map((s) => (
-                <button
-                  type="button"
-                  key={s.key}
-                  className={'mob-nav-item' + (section === s.key ? ' on' : '')}
-                  onClick={() => goto(s.key)}
-                >
-                  <Icon name={s.icon} />
-                  <span>{s.label}</span>
-                  {s.key === 'sotuv' && newCount > 0 && <span className="nb">{newCount}</span>}
-                </button>
-              ))}
-            </div>
-          </Sheet>
-        )}
       </div>
+
+      {navOpen && (
+        <Sheet title="Bo'limlar" onClose={() => setNavOpen(false)}>
+          <div className="navsheet">
+            {SECTIONS.map((s) => (
+              <button type="button" key={s.key} className={'anav' + (section === s.key ? ' on' : '')} onClick={() => goto(s.key)}>
+                <Icon name={s.icon} />
+                {s.label}
+                {s.key === 'sotuv' && newCount > 0 && <i className="nb">{newCount}</i>}
+              </button>
+            ))}
+          </div>
+        </Sheet>
+      )}
     </div>
   )
 }
@@ -556,7 +595,7 @@ function OmborSection() {
                 </div>
                 <div className="prog"><i style={{ width: pct + '%' }} /></div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span className="muted" style={{ fontSize: 12 }}><b>{pct}%</b>{b.note ? ` · ${b.note}` : ''}</span>
+                  <span className="muted" style={{ fontSize: 11 }}><b>{pct}%</b>{b.note ? ` · ${b.note}` : ''}</span>
                   <button type="button" className="btn dark xs" style={{ marginLeft: 'auto' }} onClick={() => finish(b)}>
                     Qadoqlashni yakunlash
                   </button>
@@ -613,7 +652,7 @@ function MahsulotlarSection() {
     <>
       <div className="abar">
         <h4>Mahsulotlar · {data.products.length} ta</h4>
-        <span className="muted" style={{ fontSize: 12, color: 'var(--coal-400)', fontWeight: 600 }}>
+        <span className="muted" style={{ fontSize: 11.5, color: 'var(--coal-400)', fontWeight: 600 }}>
           Optom chegarasi: {data.optom_threshold} dona
         </span>
         <span className="sp" />
@@ -624,7 +663,7 @@ function MahsulotlarSection() {
 
       <div className="agrid first">
         <div className="apnl">
-          <div className="tblwrap desk-tbl">
+          <div className="tblwrap">
             <table className="tbl">
               <thead>
                 <tr>
@@ -638,11 +677,6 @@ function MahsulotlarSection() {
                 ))}
               </tbody>
             </table>
-          </div>
-          <div className="mob-cards">
-            {data.products.map((p) => (
-              <AdminProductCard key={p.id} p={p} toast={toast} onSaved={reload} />
-            ))}
           </div>
         </div>
       </div>
@@ -680,16 +714,16 @@ function AdminProductRow({ p, toast, onSaved }) {
   const dirty = base !== String(p.base_price) || optom !== String(p.optom_price) || stock !== String(p.stock)
 
   const save = async () => {
-    const bp = parseInt(base || '0', 10) || 0
-    const op = parseInt(optom || '0', 10) || 0
-    if (bp <= 0) return toast("Asosiy narx 0 dan katta bo'lishi kerak")
-    if (op <= 0) return toast("Optom narx 0 dan katta bo'lishi kerak")
-    if (op > bp) return toast("Optom narx asosiy narxdan katta bo'lmasligi kerak")
+    const b = parseInt(base || '0', 10) || 0
+    const o = parseInt(optom || '0', 10) || 0
+    if (b <= 0) return toast("Asosiy narxni kiriting")
+    if (o <= 0) return toast("Optom narxni kiriting")
+    if (o > b) return toast('Optom narx asosiy narxdan oshmasin')
     setBusy(true)
     try {
       await api.patch('/api/products/' + p.id, {
-        base_price: bp,
-        optom_price: op,
+        base_price: b,
+        optom_price: o,
         stock: parseInt(stock || '0', 10) || 0,
       })
       toast(`«${p.name}» saqlandi`)
@@ -722,13 +756,13 @@ function AdminProductRow({ p, toast, onSaved }) {
       </td>
       <td className="nowrap">{p.weight}</td>
       <td className="r">
-        <input className="inp sm num" aria-label={`${p.name} asosiy narxi`} style={{ textAlign: 'right' }} inputMode="numeric" value={base} onChange={(e) => setBase(e.target.value.replace(/\D/g, ''))} />
+        <input className="inp sm num" style={{ textAlign: 'right' }} inputMode="numeric" value={base} onChange={(e) => setBase(e.target.value.replace(/\D/g, ''))} aria-label={p.name + ': asosiy narx'} />
       </td>
       <td className="r">
-        <input className="inp sm num" aria-label={`${p.name} optom narxi`} style={{ textAlign: 'right' }} inputMode="numeric" value={optom} onChange={(e) => setOptom(e.target.value.replace(/\D/g, ''))} />
+        <input className="inp sm num" style={{ textAlign: 'right' }} inputMode="numeric" value={optom} onChange={(e) => setOptom(e.target.value.replace(/\D/g, ''))} aria-label={p.name + ': optom narx'} />
       </td>
       <td className="r">
-        <input className="inp sm num" aria-label={`${p.name} qoldig'i`} style={{ textAlign: 'right', width: 72 }} inputMode="numeric" value={stock} onChange={(e) => setStock(e.target.value.replace(/\D/g, ''))} />
+        <input className="inp sm num" style={{ textAlign: 'right', width: 66 }} inputMode="numeric" value={stock} onChange={(e) => setStock(e.target.value.replace(/\D/g, ''))} aria-label={p.name + ': qoldiq'} />
       </td>
       <td>
         {p.is_active ? (
@@ -749,89 +783,6 @@ function AdminProductRow({ p, toast, onSaved }) {
       <ProductPhotosSheet p={p} toast={toast} onClose={() => setPhotosOpen(false)} onSaved={() => { setPhotosOpen(false); onSaved() }} />
     )}
     </>
-  )
-}
-
-function AdminProductCard({ p, toast, onSaved }) {
-  const uid = useId()
-  const [base, setBase] = useState(String(p.base_price))
-  const [optom, setOptom] = useState(String(p.optom_price))
-  const [stock, setStock] = useState(String(p.stock))
-  const [busy, setBusy] = useState(false)
-  const [photosOpen, setPhotosOpen] = useState(false)
-  const dirty = base !== String(p.base_price) || optom !== String(p.optom_price) || stock !== String(p.stock)
-
-  const save = async () => {
-    const bp = parseInt(base || '0', 10) || 0
-    const op = parseInt(optom || '0', 10) || 0
-    if (bp <= 0) return toast("Asosiy narx 0 dan katta bo'lishi kerak")
-    if (op <= 0) return toast("Optom narx 0 dan katta bo'lishi kerak")
-    if (op > bp) return toast("Optom narx asosiy narxdan katta bo'lmasligi kerak")
-    setBusy(true)
-    try {
-      await api.patch('/api/products/' + p.id, {
-        base_price: bp,
-        optom_price: op,
-        stock: parseInt(stock || '0', 10) || 0,
-      })
-      toast(`«${p.name}» saqlandi`)
-      onSaved()
-    } catch (e) {
-      toast(errText(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const toggleActive = async () => {
-    try {
-      await api.patch('/api/products/' + p.id, { is_active: !p.is_active })
-      toast(p.is_active ? `«${p.name}» arxivlandi` : `«${p.name}» faollashtirildi`)
-      onSaved()
-    } catch (e) {
-      toast(errText(e))
-    }
-  }
-
-  return (
-    <div className="mcard">
-      <div className="ohead">
-        <span className="pcell">
-          <span className="pimg" style={{ backgroundImage: `url(${productImages(p)[0]})` }} />
-          <div>
-            <b>{p.name}</b>
-            <div className="muted">{p.weight}</div>
-          </div>
-        </span>
-        {p.is_active ? (
-          p.low_stock ? <span className="bg amber">Kam qoldi</span> : <span className="bg green">Faol</span>
-        ) : (
-          <span className="bg gray">Arxivda</span>
-        )}
-      </div>
-      <div className="mcard-grid">
-        <div className="fld">
-          <label htmlFor={uid + '-b'}>Asosiy narx</label>
-          <input id={uid + '-b'} className="inp sm num" inputMode="numeric" value={base} onChange={(e) => setBase(e.target.value.replace(/\D/g, ''))} />
-        </div>
-        <div className="fld">
-          <label htmlFor={uid + '-o'}>Optom narx</label>
-          <input id={uid + '-o'} className="inp sm num" inputMode="numeric" value={optom} onChange={(e) => setOptom(e.target.value.replace(/\D/g, ''))} />
-        </div>
-        <div className="fld">
-          <label htmlFor={uid + '-s'}>Qoldiq</label>
-          <input id={uid + '-s'} className="inp sm num" inputMode="numeric" value={stock} onChange={(e) => setStock(e.target.value.replace(/\D/g, ''))} />
-        </div>
-      </div>
-      <div className="btnrow" style={{ flexWrap: 'wrap' }}>
-        <button type="button" className="btn ghost sm" onClick={() => setPhotosOpen(true)}>Rasmlar ({productImages(p).length})</button>
-        <button type="button" className="btn ghost sm" onClick={toggleActive}>{p.is_active ? 'Arxivlash' : 'Faollashtirish'}</button>
-        <button type="button" className="btn primary sm" disabled={!dirty || busy} onClick={save}>{busy ? '…' : 'Saqlash'}</button>
-      </div>
-      {photosOpen && (
-        <ProductPhotosSheet p={p} toast={toast} onClose={() => setPhotosOpen(false)} onSaved={() => { setPhotosOpen(false); onSaved() }} />
-      )}
-    </div>
   )
 }
 
@@ -923,7 +874,7 @@ function GalleryPicker({ value, onChange }) {
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addUrl() } }} placeholder="Yoki rasm URL manzili: /img/... yoki https://..." />
         <button type="button" className="btn ghost sm" onClick={addUrl}>Qo'shish</button>
       </div>
-      <div className="muted" style={{ fontSize: 12, marginTop: 6, color: 'var(--coal-400)', fontWeight: 600 }}>
+      <div className="muted" style={{ fontSize: 11.5, marginTop: 6, color: 'var(--coal-400)', fontWeight: 600 }}>
         Bir nechta rasm tanlang — katalogda ularni surib ko'rish mumkin bo'ladi. Birinchi rasm asosiy.
       </div>
     </div>
@@ -940,19 +891,18 @@ function NewProductSheet({ toast, onClose, onCreated }) {
 
   const submit = async () => {
     if (!f.name.trim()) return toast('Mahsulot nomini kiriting')
-    const bp = parseInt(f.base_price || '0', 10) || 0
-    const op = f.optom_price ? (parseInt(f.optom_price, 10) || 0) : bp
-    if (bp <= 0) return toast("Asosiy narx 0 dan katta bo'lishi kerak")
-    if (op <= 0) return toast("Optom narx 0 dan katta bo'lishi kerak")
-    if (op > bp) return toast("Optom narx asosiy narxdan katta bo'lmasligi kerak")
+    const b = parseInt(f.base_price || '0', 10) || 0
+    const o = parseInt(f.optom_price || '0', 10) || b
+    if (b <= 0) return toast('Asosiy narxni kiriting')
+    if (o > b) return toast('Optom narx asosiy narxdan oshmasin')
     setBusy(true)
     try {
       const res = await api.post('/api/products', {
         name: f.name.trim(), weight: f.weight.trim() || '1 kg',
         weight_kg: parseFloat(f.weight_kg.replace(',', '.')) || 1,
         description: f.description.trim(),
-        base_price: bp,
-        optom_price: op,
+        base_price: b,
+        optom_price: o,
         stock: parseInt(f.stock || '0', 10) || 0,
         min_stock: parseInt(f.min_stock || '100', 10) || 100,
         image: imgs[0] || '/img/1kg-umumiy.jpg',
@@ -981,7 +931,7 @@ function NewProductSheet({ toast, onClose, onCreated }) {
         <div className="fld"><label>Og'irligi (yozuv)</label><input className="inp" value={f.weight} onChange={(e) => upd('weight', e.target.value)} placeholder="1 kg" /></div>
         <div className="fld"><label>Og'irligi, kg</label><input className="inp num" inputMode="decimal" value={f.weight_kg} onChange={(e) => upd('weight_kg', e.target.value)} /></div>
         <div className="fld"><label>Asosiy narx, so'm *</label><input className="inp num" inputMode="numeric" value={f.base_price} onChange={(e) => upd('base_price', e.target.value.replace(/\D/g, ''))} /></div>
-        <div className="fld"><label>Optom narx, so'm</label><input className="inp num" inputMode="numeric" value={f.optom_price} onChange={(e) => upd('optom_price', e.target.value.replace(/\D/g, ''))} /></div>
+        <div className="fld"><label>Optom narx, so'm (bo'sh — asosiy narx)</label><input className="inp num" inputMode="numeric" value={f.optom_price} onChange={(e) => upd('optom_price', e.target.value.replace(/\D/g, ''))} /></div>
         <div className="fld"><label>Qoldiq, dona</label><input className="inp num" inputMode="numeric" value={f.stock} onChange={(e) => upd('stock', e.target.value.replace(/\D/g, ''))} /></div>
         <div className="fld"><label>Minimal qoldiq</label><input className="inp num" inputMode="numeric" value={f.min_stock} onChange={(e) => upd('min_stock', e.target.value.replace(/\D/g, ''))} /></div>
         <div className="fld full"><label>Tavsif</label><textarea className="inp" rows={2} value={f.description} onChange={(e) => upd('description', e.target.value)} /></div>
@@ -1002,6 +952,7 @@ function NewProductSheet({ toast, onClose, onCreated }) {
    ===================================================================== */
 function SotuvSection({ sub, onSub }) {
   const toast = useToast()
+  const [confirm, confirmNode] = useConfirm()
   const orders = useData(() => api.get('/api/orders'), [])
   const [yxItems, setYxItems] = useState([])
   const [yxMeta, setYxMeta] = useState({ total: 0, hasMore: false, loading: true, error: null, loadingMore: false })
@@ -1029,7 +980,6 @@ function SotuvSection({ sub, onSub }) {
   const [toYx, setToYx] = useState(null) // order
   const [nak, setNak] = useState(null) // yuk xati
   const [busyId, setBusyId] = useState(null)
-  const [cancelTarget, setCancelTarget] = useState(null)
 
   const reloadAll = () => {
     orders.reload()
@@ -1040,8 +990,19 @@ function SotuvSection({ sub, onSub }) {
   const allOrders = orders.data?.orders || []
   const shown = filter === 'all' ? allOrders : allOrders.filter((o) => o.status === filter)
   const staffList = staff.data?.staff || []
+  const staffId = staffList[0]?.id ?? null
 
   const setStatus = async (o, status) => {
+    if (status === 'bekor') {
+      const ok = await confirm({
+        title: 'Buyurtmani bekor qilish',
+        text: `№ ${o.code} buyurtma bekor qilinsinmi? Mijoz buyurtmasi bekor qilinadi.`,
+        okLabel: 'Ha, bekor qilish',
+        cancelLabel: "Yo'q",
+        danger: true,
+      })
+      if (!ok) return
+    }
     setBusyId(o.id)
     try {
       await api.post(`/api/orders/${o.id}/status`, { status })
@@ -1092,8 +1053,7 @@ function SotuvSection({ sub, onSub }) {
             {orders.error ? <ErrorState text={orders.error} onRetry={orders.reload} /> : !orders.data ? <Loading /> : shown.length === 0 ? (
               <Empty icon="i-receipt" title="Buyurtmalar yo'q" text="Bu filtr bo'yicha buyurtma topilmadi." />
             ) : (
-              <>
-              <div className="tblwrap desk-tbl">
+              <div className="tblwrap">
                 <table className="tbl">
                   <thead>
                     <tr><th>№</th><th>Sana</th><th>Mijoz</th><th>Mahsulotlar</th><th className="r">Summa</th><th>Holat</th><th /></tr>
@@ -1128,7 +1088,7 @@ function SotuvSection({ sub, onSub }) {
                                 </button>
                               )}
                               {canYx && (
-                                <button type="button" className="btn ghost xs" disabled={busyId === o.id} onClick={() => setCancelTarget(o)}>
+                                <button type="button" className="btn ghost xs" disabled={busyId === o.id} onClick={() => setStatus(o, 'bekor')}>
                                   Bekor
                                 </button>
                               )}
@@ -1140,49 +1100,6 @@ function SotuvSection({ sub, onSub }) {
                   </tbody>
                 </table>
               </div>
-              <div className="mob-cards">
-                {shown.map((o) => {
-                  const st = orderStatus(o.status)
-                  const canAccept = o.status === 'yangi'
-                  const canYx = o.status === 'yangi' || o.status === 'qabul_qilindi'
-                  return (
-                    <div className="mcard" key={o.id}>
-                      <div className="ohead">
-                        <b>№ {o.code} · {o.customer_name}</b>
-                        <span className={'bg ' + st.cls}>{st.label}</span>
-                      </div>
-                      <div className="muted">{fmtDateTime(o.created_at)} · {o.phone}</div>
-                      {o.address && <div className="muted">{o.address}</div>}
-                      <div className="oitems">
-                        {o.items.map((it, i) => (
-                          <div key={i}>{it.name} {it.weight} × {it.qty}</div>
-                        ))}
-                      </div>
-                      <div className="srow total"><span>Jami</span><b>{som(o.total)}</b></div>
-                      {(canAccept || canYx) && (
-                        <div className="btnrow" style={{ flexWrap: 'wrap' }}>
-                          {canAccept && (
-                            <button type="button" className="btn primary sm" disabled={busyId === o.id} onClick={() => setStatus(o, 'qabul_qilindi')}>
-                              Qabul qilish
-                            </button>
-                          )}
-                          {canYx && (
-                            <button type="button" className="btn dark sm" onClick={() => setToYx(o)}>
-                              Yuk xati
-                            </button>
-                          )}
-                          {canYx && (
-                            <button type="button" className="btn ghost sm" disabled={busyId === o.id} onClick={() => setCancelTarget(o)}>
-                              Bekor
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-              </>
             )}
           </div>
         </>
@@ -1215,7 +1132,7 @@ function SotuvSection({ sub, onSub }) {
                   ))}
                 </tbody>
               </table>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 4px 2px', fontSize: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 4px 2px', fontSize: 13 }}>
                 <span className="muted">Ko'rsatilmoqda: {yxs.data.yukxati.length} / {yxs.data.total}</span>
                 {yxs.data.has_more && (
                   <button type="button" className="btn ghost sm" disabled={yxs.loadingMore} onClick={yxs.loadMore}>
@@ -1232,6 +1149,7 @@ function SotuvSection({ sub, onSub }) {
         <OrderToYxModal
           order={toYx}
           stores={stores.data?.stores || []}
+          staffId={staffId}
           staffList={staffList}
           toast={toast}
           onClose={() => setToYx(null)}
@@ -1254,26 +1172,15 @@ function SotuvSection({ sub, onSub }) {
           }}
         />
       )}
-      <ConfirmSheet
-        open={!!cancelTarget}
-        title="Buyurtmani bekor qilish"
-        message={cancelTarget ? `№ ${cancelTarget.code} buyurtma bekor qilinsinmi?` : ''}
-        confirmLabel="Ha, bekor qilish"
-        onConfirm={() => {
-          const o = cancelTarget
-          setCancelTarget(null)
-          if (o) setStatus(o, 'bekor')
-        }}
-        onCancel={() => setCancelTarget(null)}
-      />
+
+      {confirmNode}
     </>
   )
 }
 
-function OrderToYxModal({ order, stores, staffList = [], toast, onClose, onCreated }) {
-  const uid = useId()
+function OrderToYxModal({ order, stores, staffId, staffList = [], toast, onClose, onCreated }) {
+  const [seller, setSeller] = useState(staffId ?? '')
   const [storeId, setStoreId] = useState('')
-  const [selectedStaffId, setSelectedStaffId] = useState('')
   const [payType, setPayType] = useState('naqd')
   const [fullPaid, setFullPaid] = useState(true)
   const [paid, setPaid] = useState('')
@@ -1289,7 +1196,7 @@ function OrderToYxModal({ order, stores, staffList = [], toast, onClose, onCreat
     try {
       const yx = await api.post(`/api/orders/${order.id}/to-yukxati`, {
         store_id: storeId ? Number(storeId) : null,
-        staff_id: selectedStaffId ? Number(selectedStaffId) : null,
+        staff_id: seller ? Number(seller) : null,
         payment_type: payType,
         paid: paidFinal,
         due_date: debt > 0 && due ? due : null,
@@ -1307,10 +1214,10 @@ function OrderToYxModal({ order, stores, staffList = [], toast, onClose, onCreat
     <Sheet title={`Buyurtma № ${order.code} → yuk xati`} onClose={onClose} center wide>
       <div className="card">
         <div className="srow"><span>{order.customer_name} · {order.phone}</span><b>{som(order.total)}</b></div>
-        <div className="muted" style={{ fontSize: 12, color: 'var(--coal-400)', fontWeight: 600 }}>{order.address}</div>
+        <div className="muted" style={{ fontSize: 11.5, color: 'var(--coal-400)', fontWeight: 600 }}>{order.address}</div>
         <div style={{ marginTop: 6 }}>
           {order.items.map((it, i) => (
-            <div className="srow" key={i} style={{ fontSize: 11.5 }}>
+            <div className="srow" key={i} style={{ fontSize: 12.5 }}>
               <span>{it.name} {it.weight} × {it.qty} × {fmt(it.price)}</span>
               <b>{som(it.line_total)}</b>
             </div>
@@ -1319,20 +1226,19 @@ function OrderToYxModal({ order, stores, staffList = [], toast, onClose, onCreat
       </div>
 
       <div className="formgrid">
+        {staffList.length > 0 && (
+          <div className="fld full">
+            <label>Sotuvchi (yuk xati va ulush shu xodimga yoziladi)</label>
+            <select className="inp" value={seller} onChange={(e) => setSeller(e.target.value)}>
+              {staffList.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.role}</option>)}
+            </select>
+          </div>
+        )}
         <div className="fld">
-          <label htmlFor={uid + '-st'}>Do'kon</label>
-          <select id={uid + '-st'} className="inp" value={storeId} onChange={(e) => setStoreId(e.target.value)}>
+          <label>Do'kon</label>
+          <select className="inp" value={storeId} onChange={(e) => setStoreId(e.target.value)}>
             <option value="">— Do'konsiz (mijoz nomi bilan) —</option>
             {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-        </div>
-        <div className="fld">
-          <label htmlFor={uid + '-sf'}>Sotuvchi</label>
-          <select id={uid + '-sf'} className="inp" value={selectedStaffId} onChange={(e) => setSelectedStaffId(e.target.value)}>
-            <option value="">— Egasi (joriy) —</option>
-            {staffList.filter((s) => s.is_active !== false).map((s) => (
-              <option key={s.id} value={s.id}>{s.name} ({s.role})</option>
-            ))}
           </select>
         </div>
         <div className="fld">
@@ -1344,7 +1250,7 @@ function OrderToYxModal({ order, stores, staffList = [], toast, onClose, onCreat
         </div>
         <div className="fld full">
           <div className="togrow">
-            <div><b style={{ fontSize: 12.5 }}>To'liq to'landi</b><small>O'chirilsa — qarz sifatida yoziladi</small></div>
+            <div><b style={{ fontSize: 13.5 }}>To'liq to'landi</b><small>O'chirilsa — qarz sifatida yoziladi</small></div>
             <button type="button" className={'switch' + (fullPaid ? ' on' : '')} onClick={() => setFullPaid((v) => !v)} aria-label="To'liq to'landi" />
           </div>
         </div>
@@ -1478,7 +1384,7 @@ function MijozlarSection() {
 
       <div className="apnl">
         <h4>Do'konlar va qarzlar</h4>
-        <div className="tblwrap desk-tbl">
+        <div className="tblwrap">
           <table className="tbl">
             <thead>
               <tr><th>Do'kon</th><th>Telefon</th><th className="r">Jami</th><th className="r">To'langan</th><th className="r">Qarz</th><th>Muddat</th><th /></tr>
@@ -1516,31 +1422,6 @@ function MijozlarSection() {
               })}
             </tbody>
           </table>
-        </div>
-        <div className="mob-cards">
-          {stores.map((s) => {
-            const dw = daysWord(s.days_left)
-            return (
-              <div className="mcard" key={s.id}>
-                <div className="ohead">
-                  <div>
-                    <b>{s.name}</b>
-                    {s.address && <div className="muted">{s.address}</div>}
-                  </div>
-                  {s.debt > 0 ? <span className={'bg ' + dw.cls}>{dw.text}</span> : <span className="bg green">Qarzsiz</span>}
-                </div>
-                {s.phone && <div className="muted">{s.phone}</div>}
-                <div className="srow"><span>Jami / To'langan</span><b>{fmt(s.total)} / {fmt(s.paid)} so'm</b></div>
-                <div className="srow total"><span>Qarz</span><b className={s.debt > 0 ? 'neg' : ''}>{som(s.debt)}</b></div>
-                <div className="btnrow">
-                  <button type="button" className="btn ghost sm" style={{ flex: 1 }} onClick={() => setDetailId(s.id)}>Batafsil</button>
-                  {s.debt > 0 && (
-                    <button type="button" className="btn primary sm" style={{ flex: 1 }} onClick={() => setPayStore(s)}>To'lov</button>
-                  )}
-                </div>
-              </div>
-            )
-          })}
         </div>
       </div>
 
@@ -1632,7 +1513,7 @@ function StoreDetailModal({ id, toast, onClose, onPay, onChanged }) {
         <>
           <div className="card">
             <div className="ohead">
-              <b style={{ fontSize: 15, fontWeight: 800 }}>{data.name}</b>
+              <b style={{ fontSize: 16, fontWeight: 800 }}>{data.name}</b>
               {data.debt > 0 ? <span className="bg amber">Qarzdor</span> : <span className="bg green">Qarzsiz</span>}
             </div>
             <div className="srow"><span>Telefon</span><b>{data.phone || '—'}</b></div>
@@ -1742,7 +1623,7 @@ function PulSection() {
               <span><i style={{ background: '#C7BCA4' }} /> Qarz · {qarz.pct}% <b>{fmt(qarz.value)}</b></span>
             </div>
           </div>
-          <div className="muted" style={{ fontSize: 12, color: 'var(--coal-400)', fontWeight: 600, marginTop: 4 }}>
+          <div className="muted" style={{ fontSize: 11, color: 'var(--coal-400)', fontWeight: 600, marginTop: 4 }}>
             Qarz — sotilgan, ammo hali to'lanmagan yuk xatlari summasi.
           </div>
           <h4 className="sub">Oylik xulosa</h4>
@@ -1930,7 +1811,7 @@ function ArxivSection() {
             ))}
           </div>
           {tables.filter((t) => t.table === table).map((t) => (
-            <div className="muted" key={t.table} style={{ marginTop: 8, fontSize: 11 }}>
+            <div className="muted" key={t.table} style={{ marginTop: 8, fontSize: 12 }}>
               {t.table} · arxivda {t.count} ta · ishchi jadvalda {t.working_rows} ta
             </div>
           ))}
@@ -2045,7 +1926,7 @@ function SozlamaSection() {
               </table>
             </div>
           )}
-          <div className="muted" style={{ fontSize: 12, color: 'var(--coal-400)', fontWeight: 600, marginTop: 8 }}>
+          <div className="muted" style={{ fontSize: 11, color: 'var(--coal-400)', fontWeight: 600, marginTop: 8 }}>
             Ulush har bir yuk xati summasidan hisoblanadi va «Yuk xati» ilovasidagi Ulush bo'limida ko'rinadi.
           </div>
         </div>
@@ -2082,10 +1963,8 @@ function SozlamaSection() {
 }
 
 function SettingsForm({ title, fields, values, toast, onSaved }) {
-  const uid = useId()
   const [form, setForm] = useState(() => Object.fromEntries(fields.map((f) => [f.key, values[f.key] ?? ''])))
   const [busy, setBusy] = useState(false)
-
   const dirty = fields.some((f) => String(form[f.key] ?? '') !== String(values[f.key] ?? ''))
 
   const save = async () => {
@@ -2108,17 +1987,13 @@ function SettingsForm({ title, fields, values, toast, onSaved }) {
   }
 
   return (
-    <div className={'apnl' + (dirty ? ' card-dirty' : '')}>
-      <div className="ohead" style={{ marginBottom: 8 }}>
-        <h4 style={{ margin: 0 }}>{title}</h4>
-        {dirty && <span className="bg amber">Saqlanmagan o'zgarishlar</span>}
-      </div>
+    <div className="apnl">
+      <h4>{title}</h4>
       <div className="formgrid">
         {fields.map((f) => (
           <div className={'fld' + (f.full ? ' full' : '')} key={f.key}>
-            <label htmlFor={`${uid}-${f.key}`}>{f.label}</label>
+            <label>{f.label}</label>
             <input
-              id={`${uid}-${f.key}`}
               className={'inp' + (f.num ? ' num' : '')}
               inputMode={f.num ? 'numeric' : undefined}
               value={form[f.key] ?? ''}
@@ -2127,9 +2002,10 @@ function SettingsForm({ title, fields, values, toast, onSaved }) {
           </div>
         ))}
       </div>
-      <div className={dirty ? 'sticky-save' : ''} style={{ marginTop: 10 }}>
+      <div className="savebar">
+        <span className={'dirty' + (dirty ? '' : ' ok')}>{dirty ? "Saqlanmagan o'zgarishlar bor" : 'Barcha maydonlar saqlangan'}</span>
         <button type="button" className="btn primary sm" disabled={busy || !dirty} onClick={save}>
-          <Icon name="i-check" /> {busy ? 'Saqlanmoqda…' : dirty ? 'Saqlash' : 'Saqlangan'}
+          <Icon name="i-check" /> {busy ? 'Saqlanmoqda…' : 'Saqlash'}
         </button>
       </div>
     </div>
@@ -2158,8 +2034,8 @@ function StaffRow({ s, toast, onSaved }) {
   return (
     <tr>
       <td className="nowrap"><b>{s.name}</b></td>
-      <td><input className="inp sm" style={{ width: 130 }} value={role} onChange={(e) => setRole(e.target.value)} /></td>
-      <td className="r"><input className="inp sm num" style={{ width: 56, textAlign: 'right' }} inputMode="decimal" value={share} onChange={(e) => setShare(e.target.value.replace(/[^\d.,]/g, ''))} /></td>
+      <td><input className="inp sm" style={{ width: 130 }} value={role} onChange={(e) => setRole(e.target.value)} aria-label={s.name + ": lavozim"} /></td>
+      <td className="r"><input className="inp sm num" style={{ width: 56, textAlign: 'right' }} inputMode="decimal" value={share} onChange={(e) => setShare(e.target.value.replace(/[^\d.,]/g, ''))} aria-label={s.name + ": ulush, %"} /></td>
       <td className="r">
         <button type="button" className="btn soft xs" disabled={!dirty || busy} onClick={save}>{busy ? '…' : 'Saqlash'}</button>
       </td>

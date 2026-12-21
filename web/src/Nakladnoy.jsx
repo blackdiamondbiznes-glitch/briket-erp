@@ -10,7 +10,7 @@ export function NakladnoyBody({ yx, onCopy, onSend, onEdit, sendLabel = 'Yuboris
         <div className="ohead" style={{ marginBottom: 4 }}>
           <div>
             <div className="slabel">Yuk xati</div>
-            <div style={{ fontSize: 21, fontWeight: 800, letterSpacing: '-.01em', lineHeight: 1.15 }}>№ {yx.number}</div>
+            <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-.01em', lineHeight: 1.15 }}>№ {yx.number}</div>
           </div>
           <span className={'bg ' + (yx.debt > 0 ? 'amber' : 'green')}>
             {yx.debt > 0 ? `Qarz · ${som(yx.debt)}` : "To'langan"}
@@ -49,8 +49,11 @@ export function NakladnoyBody({ yx, onCopy, onSend, onEdit, sendLabel = 'Yuboris
         </div>
       </div>
 
-      <details className="doc-details">
-        <summary>Matn ko'rinishi</summary>
+      <details className="docdet">
+        <summary>
+          <span className="slabel">Nakladnoy matni</span>
+          <span className="dopen"><span className="b">Ko'rsatish ▾</span><span className="a">Yopish ▴</span></span>
+        </summary>
         <div className="docbox">{yx.doc_text}</div>
       </details>
 

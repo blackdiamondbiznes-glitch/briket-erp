@@ -1,10 +1,10 @@
 // Yuk ilovasining qo'shimcha ekranlari: kirish ruxsati (qulf), "Mening sotish narxlarim",
 // egasi kabineti, "Barcha do'konlar va yuk xatlari" nusxasi.
 // Ruxsat va huquqlar serverda tekshiriladi; bu yerdagi tekshiruvlar faqat interfeys uchun.
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api, errText } from './api'
-import { ConfirmSheet, ErrorState, Icon, Loading, Logo, Sheet } from './ui'
-import { copyText, dmy, fmt, fmtDateTime, navigate, orderStatus } from './util'
+import { ErrorState, Icon, Loading, Logo, Sheet, useConfirm } from './ui'
+import { copyText, daysWord, dmy, fmt, fmtDateTime, navigate, orderStatus } from './util'
 
 const DENY_TEXT = {
   rejected: "Kirish so'rovingiz rad etildi. Egasi bilan bog'laning.",
@@ -12,46 +12,41 @@ const DENY_TEXT = {
   none: 'Bu ilova faqat tasdiqlangan xodimlar uchun.',
 }
 
-export function LockedScreen({ me, onChanged }) {
+export function LockedScreen({ me, onChanged, onRefresh }) {
   const [busy, setBusy] = useState(false)
   const [checking, setChecking] = useState(false)
-  const [err, setErr] = useState(null)
+  const [msg, setMsg] = useState(null)
   const pending = me.state === 'pending'
   const again = me.state === 'rejected' || me.state === 'revoked'
+  const refresh = onRefresh || onChanged
 
+  // Egasi tasdiqlagach avtomatik kirish uchun: har 12 sekundda va ilova ko'rinishga
+  // qaytganda holat qayta tekshiriladi (fon so'rovida xato bo'lsa ekran buzilmaydi).
   useEffect(() => {
-    if (!pending) return
-    const timer = setInterval(() => {
-      onChanged()
-    }, 12000)
-    const onVis = () => {
-      if (document.visibilityState === 'visible') onChanged()
-    }
+    if (!pending) return undefined
+    const t = setInterval(() => { refresh && refresh() }, 12000)
+    const onVis = () => { if (document.visibilityState === 'visible') refresh && refresh() }
     document.addEventListener('visibilitychange', onVis)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVis)
-    }
-  }, [pending, onChanged])
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis) }
+  }, [pending, refresh])
 
   const request = async () => {
     setBusy(true)
-    setErr(null)
+    setMsg(null)
     try {
       await api.post('/api/access-requests', {})
-      onChanged()
+      onChanged() // holat «kutilmoqda» ga o'tadi — matn kartada ko'rinadi
     } catch (e) {
-      setErr(errText(e))
+      setMsg(errText(e))
     } finally {
       setBusy(false)
     }
   }
 
-  const checkNow = async () => {
+  const check = async () => {
     setChecking(true)
-    setErr(null)
     try {
-      await onChanged()
+      await refresh()
     } finally {
       setChecking(false)
     }
@@ -80,19 +75,23 @@ export function LockedScreen({ me, onChanged }) {
             <div className="duemeta">
               {pending ? "Kirish so'rovi yuborildi. Egasi tasdiqlashini kuting." : DENY_TEXT[me.state] || DENY_TEXT.none}
             </div>
-            {pending ? (
-              <button type="button" className="btn primary block" disabled={checking} onClick={checkNow}>
-                <Icon name="i-refresh" /> {checking ? 'Tekshirilmoqda…' : 'Holatni tekshirish'}
-              </button>
-            ) : (
+            {!pending && (
               <button type="button" className="btn primary block" disabled={busy} onClick={request}>
                 <Icon name="i-send" /> {busy ? 'Yuborilmoqda…' : again ? "Qayta so'rash" : "Kirish uchun ruxsat so'rash"}
               </button>
             )}
-            {err && (
-              <div className="note warn">
+            {pending && (
+              <>
+                <button type="button" className="btn ghost block sm" disabled={checking} onClick={check}>
+                  <Icon name="i-refresh" /> {checking ? 'Tekshirilmoqda…' : 'Holatni tekshirish'}
+                </button>
+                <div className="duemeta" style={{ margin: 0 }}>Egasi tasdiqlagach, bu ekran o'zi yangilanadi.</div>
+              </>
+            )}
+            {msg && (
+              <div className="note err">
                 <Icon name="i-alert" />
-                {err}
+                {msg}
               </div>
             )}
           </div>
@@ -103,26 +102,24 @@ export function LockedScreen({ me, onChanged }) {
 }
 
 export function MyPricesView({ onBack, toast, onSaved }) {
-  const uid = useId()
   const [data, setData] = useState(null)
-  const [draft, setDraft] = useState({})
-  const [savingId, setSavingId] = useState(null)
-  const [savingAll, setSavingAll] = useState(false)
   const [err, setErr] = useState(null)
+  const [draft, setDraft] = useState({})
+  const [busyKey, setBusyKey] = useState(null)
 
   const load = useCallback(async () => {
     try {
       setErr(null)
-      const res = await api.get('/api/me/prices')
-      setData(res)
-      const init = {}
-      for (const r of res.products || []) {
-        init[r.product_id] = {
+      const d = await api.get('/api/me/prices')
+      setData(d)
+      const m = {}
+      for (const r of d.products || []) {
+        m[r.product_id] = {
           base: r.own_base_price ? String(r.own_base_price) : '',
           optom: r.own_optom_price ? String(r.own_optom_price) : '',
         }
       }
-      setDraft(init)
+      setDraft(m)
     } catch (e) {
       setErr(errText(e))
     }
@@ -135,77 +132,40 @@ export function MyPricesView({ onBack, toast, onSaved }) {
   if (err) return <ErrorState text={err} onRetry={load} />
   if (!data) return <Loading />
 
-  const active = (data.products || []).filter((r) => r.is_active)
+  const rows = (data.products || []).filter((r) => r.is_active)
+  const valOf = (r) => draft[r.product_id] || { base: '', optom: '' }
+  const ownOf = (r) => ({ base: r.own_base_price ? String(r.own_base_price) : '', optom: r.own_optom_price ? String(r.own_optom_price) : '' })
   const isDirty = (r) => {
-    const d = draft[r.product_id] || { base: '', optom: '' }
-    const origBase = r.own_base_price ? String(r.own_base_price) : ''
-    const origOpt = r.own_optom_price ? String(r.own_optom_price) : ''
-    return d.base !== origBase || d.optom !== origOpt
+    const v = valOf(r), o = ownOf(r)
+    return v.base !== o.base || v.optom !== o.optom
   }
-  const dirtyRows = active.filter(isDirty)
+  const dirtyRows = rows.filter(isDirty)
 
-  const validateRow = (r) => {
-    const d = draft[r.product_id] || { base: '', optom: '' }
-    const b = d.base ? parseInt(d.base, 10) : null
-    const o = d.optom ? parseInt(d.optom, 10) : null
-    if (b !== null && b <= 0) return `«${r.name}» asosiy narxi 0 dan katta bo'lishi kerak`
-    if (o !== null && o <= 0) return `«${r.name}» optom narxi 0 dan katta bo'lishi kerak`
-    const effB = b ?? r.admin_base_price
-    const effO = o ?? r.admin_optom_price
-    if (effB > 0 && effO > effB) return `«${r.name}» optom narxi asosiy narxdan katta bo'lmasligi kerak`
-    return null
-  }
-
-  const saveOne = async (r) => {
-    const problem = validateRow(r)
-    if (problem) return toast(problem)
-    const d = draft[r.product_id] || { base: '', optom: '' }
-    setSavingId(r.product_id)
+  const save = async (list, key) => {
+    if (!list.length) return
+    setBusyKey(key)
     try {
       await api.put('/api/me/prices', {
-        items: [{
-          product_id: r.product_id,
-          base_price: d.base ? parseInt(d.base, 10) : null,
-          optom_price: d.optom ? parseInt(d.optom, 10) : null,
-        }],
-      })
-      toast(`«${r.name}» narxi saqlandi`)
-      await load()
-      if (onSaved) onSaved()
-    } catch (e) {
-      toast(errText(e))
-    } finally {
-      setSavingId(null)
-    }
-  }
-
-  const saveAll = async () => {
-    if (!dirtyRows.length) return
-    for (const r of dirtyRows) {
-      const problem = validateRow(r)
-      if (problem) return toast(problem)
-    }
-    setSavingAll(true)
-    try {
-      await api.put('/api/me/prices', {
-        items: dirtyRows.map((r) => {
-          const d = draft[r.product_id] || { base: '', optom: '' }
+        items: list.map((r) => {
+          const v = valOf(r)
           return {
             product_id: r.product_id,
-            base_price: d.base ? parseInt(d.base, 10) : null,
-            optom_price: d.optom ? parseInt(d.optom, 10) : null,
+            base_price: v.base ? parseInt(v.base, 10) : null,
+            optom_price: v.optom ? parseInt(v.optom, 10) : null,
           }
         }),
       })
-      toast(`${dirtyRows.length} ta mahsulot narxi saqlandi`)
+      toast(list.length === 1 ? `«${list[0].name}» narxi saqlandi` : `${list.length} ta narx saqlandi`)
       await load()
       if (onSaved) onSaved()
     } catch (e) {
       toast(errText(e))
     } finally {
-      setSavingAll(false)
+      setBusyKey(null)
     }
   }
+
+  const setVal = (r, k, v) => setDraft((p) => ({ ...p, [r.product_id]: { ...valOf(r), [k]: v } }))
 
   return (
     <>
@@ -214,66 +174,65 @@ export function MyPricesView({ onBack, toast, onSaved }) {
       </button>
       <div className="stitle">
         <h3>Mening sotish narxlarim</h3>
-        <span>{active.length} ta mahsulot</span>
+        <span>{rows.length} ta mahsulot</span>
       </div>
-      {active.map((r) => {
-        const d = draft[r.product_id] || { base: '', optom: '' }
-        const changed = isDirty(r)
+      <div className="duemeta" style={{ margin: '0 2px 8px' }}>
+        Maydon bo'sh qolsa — admin narxi ishlatiladi (placeholder'dagi «= 4 500» kabi qiymat).
+      </div>
+      {rows.map((r) => {
+        const v = valOf(r)
+        const dirty = isDirty(r)
         return (
-          <div className={'card' + (changed ? ' card-dirty' : '')} key={r.product_id} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="ohead">
-              <div className="litem-name">
-                <b>
-                  {r.name} <span style={{ fontWeight: 600, color: 'var(--coal-500)' }}>· {r.weight}</span>
-                </b>
-                <small>
-                  Admin narxi: asosiy {fmt(r.admin_base_price)} · optom {fmt(r.admin_optom_price)} so'm
-                </small>
-              </div>
-              {changed && <span className="bg amber">O'zgartirildi</span>}
+          <div className="card" key={r.product_id} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="litem-name">
+              <b>
+                {r.name} <span style={{ fontWeight: 600, color: 'var(--coal-400)' }}>· {r.weight}</span>
+              </b>
+              <small>
+                Admin narxi: asosiy {fmt(r.admin_base_price)} · optom {fmt(r.admin_optom_price)} so'm
+              </small>
             </div>
             <div className="frow">
               <div className="fld">
-                <label htmlFor={`${uid}-b-${r.product_id}`}>Mening asosiy narxim</label>
+                <label>Asosiy narxim, so'm</label>
                 <input
-                  id={`${uid}-b-${r.product_id}`}
                   className="inp sm num"
                   inputMode="numeric"
-                  placeholder={fmt(r.admin_base_price)}
-                  value={d.base}
-                  onChange={(e) => setDraft((prev) => ({ ...prev, [r.product_id]: { ...d, base: e.target.value.replace(/\D/g, '') } }))}
+                  placeholder={'= ' + fmt(r.admin_base_price)}
+                  value={v.base}
+                  onChange={(e) => setVal(r, 'base', e.target.value.replace(/\D/g, ''))}
                 />
-                <span className="fld-hint">so'm · bo'sh = admin narxi ({fmt(r.admin_base_price)})</span>
               </div>
               <div className="fld">
-                <label htmlFor={`${uid}-o-${r.product_id}`}>Mening optom narxim</label>
+                <label>Optom narxim, so'm</label>
                 <input
-                  id={`${uid}-o-${r.product_id}`}
                   className="inp sm num"
                   inputMode="numeric"
-                  placeholder={fmt(r.admin_optom_price)}
-                  value={d.optom}
-                  onChange={(e) => setDraft((prev) => ({ ...prev, [r.product_id]: { ...d, optom: e.target.value.replace(/\D/g, '') } }))}
+                  placeholder={'= ' + fmt(r.admin_optom_price)}
+                  value={v.optom}
+                  onChange={(e) => setVal(r, 'optom', e.target.value.replace(/\D/g, ''))}
                 />
-                <span className="fld-hint">so'm · bo'sh = admin narxi ({fmt(r.admin_optom_price)})</span>
               </div>
             </div>
-            <button type="button" className={'btn sm ' + (changed ? 'primary' : 'ghost')} disabled={savingId === r.product_id || !changed} onClick={() => saveOne(r)}>
-              <Icon name="i-check" /> {savingId === r.product_id ? 'Saqlanmoqda…' : changed ? 'Saqlash' : "O'zgarish yo'q"}
+            <button type="button" className="btn primary sm" disabled={!dirty || busyKey !== null} onClick={() => save([r], r.product_id)}>
+              <Icon name="i-check" /> {busyKey === r.product_id ? 'Saqlanmoqda…' : 'Saqlash'}
             </button>
           </div>
         )
       })}
-      {dirtyRows.length > 0 && (
-        <button type="button" className="btn primary block" disabled={savingAll} onClick={saveAll}>
-          <Icon name="i-check" /> {savingAll ? 'Saqlanmoqda…' : `Hammasini saqlash (${dirtyRows.length})`}
-        </button>
-      )}
       <div className="note">
         <Icon name="i-alert" />
         Bu narxlar faqat sizga tegishli: boshqa xodimlarga, admin narxiga va mijozlar katalogiga ta'sir qilmaydi.
         Bo'sh qoldirilsa admin narxi ishlatiladi.
       </div>
+      {dirtyRows.length > 1 && (
+        <div className="savebar">
+          <span className="dirty">{dirtyRows.length} ta saqlanmagan o'zgarish</span>
+          <button type="button" className="btn dark sm" disabled={busyKey !== null} onClick={() => save(dirtyRows, 'all')}>
+            <Icon name="i-check" /> {busyKey === 'all' ? 'Saqlanmoqda…' : 'Hammasini saqlash'}
+          </button>
+        </div>
+      )}
     </>
   )
 }
@@ -285,12 +244,12 @@ const REQ_STATUS = {
 }
 
 export function OwnerCabinet({ onBack, toast, onOpenCopy, onPricesChanged }) {
+  const [confirm, confirmNode] = useConfirm()
   const [requests, setRequests] = useState(null)
   const [pending, setPending] = useState(0)
   const [users, setUsers] = useState([])
   const [err, setErr] = useState(null)
   const [busy, setBusy] = useState(null)
-  const [revokeTarget, setRevokeTarget] = useState(null)
 
   const load = useCallback(async () => {
     try {
@@ -321,10 +280,15 @@ export function OwnerCabinet({ onBack, toast, onOpenCopy, onPricesChanged }) {
     }
   }
 
-  const confirmRevoke = async () => {
-    const u = revokeTarget
-    if (!u) return
-    setRevokeTarget(null)
+  const revoke = async (u) => {
+    const ok = await confirm({
+      title: 'Ruxsatni olib tashlash',
+      text: `${u.full_name || 'Foydalanuvchi'} ruxsatini olib tashlaysizmi? U /yuk ilovasiga kira olmaydi.`,
+      okLabel: 'Ha, olib tashlash',
+      cancelLabel: "Yo'q",
+      danger: true,
+    })
+    if (!ok) return
     setBusy(u.id)
     try {
       await api.post(`/api/owner/users/${u.id}/revoke`)
@@ -413,7 +377,7 @@ export function OwnerCabinet({ onBack, toast, onOpenCopy, onPricesChanged }) {
           </div>
           {u.role !== 'egasi' && u.status === 'faol' && (
             <div className="btnrow">
-              <button type="button" className="btn ghost sm" disabled={busy === u.id} onClick={() => setRevokeTarget(u)}>
+              <button type="button" className="btn ghost sm" disabled={busy === u.id} onClick={() => revoke(u)}>
                 Olib tashlash
               </button>
             </div>
@@ -421,24 +385,17 @@ export function OwnerCabinet({ onBack, toast, onOpenCopy, onPricesChanged }) {
         </div>
       ))}
       <OwnerLists toast={toast} onOpenCopy={onOpenCopy} onPricesChanged={onPricesChanged} />
-      <ConfirmSheet
-        open={!!revokeTarget}
-        title="Ruxsatni olib tashlash"
-        message={revokeTarget ? `${revokeTarget.full_name || 'Foydalanuvchi'} ruxsatini olib tashlansinmi?` : ''}
-        confirmLabel="Ha, olib tashlash"
-        onConfirm={confirmRevoke}
-        onCancel={() => setRevokeTarget(null)}
-      />
+      {confirmNode}
     </>
   )
 }
 
 function OwnerLists({ toast, onOpenCopy, onPricesChanged }) {
-  const uid = useId()
   const [cab, setCab] = useState(null)
   const [cabLoadingMore, setCabLoadingMore] = useState(false)
   const [ov, setOv] = useState(null)
   const [orders, setOrders] = useState(null)
+  const [stores, setStores] = useState([])
   const [prods, setProds] = useState(null)
   const [priceDraft, setPriceDraft] = useState({})
   const [savingPid, setSavingPid] = useState(null)
@@ -451,13 +408,15 @@ function OwnerLists({ toast, onOpenCopy, onPricesChanged }) {
   const loadAll = useCallback(async () => {
     try {
       setErr(null)
-      const [o, od, pr] = await Promise.all([
+      const [o, od, pr, sr] = await Promise.all([
         api.get('/api/owner/overview'),
         api.get('/api/orders'),
         api.get('/api/products'),
+        api.get('/api/stores'),
       ])
       setOv(o)
       setOrders(od.orders || [])
+      setStores(sr.stores || [])
       const plist = pr.products || []
       setProds(plist)
       const d = {}
@@ -513,9 +472,9 @@ function OwnerLists({ toast, onOpenCopy, onPricesChanged }) {
     const d = priceDraft[p.id] || {}
     const base_price = parseInt(d.base || '0', 10) || 0
     const optom_price = parseInt(d.optom || '0', 10) || 0
-    if (base_price <= 0) return toast("Asosiy narx 0 dan katta bo'lishi kerak")
-    if (optom_price <= 0) return toast("Optom narx 0 dan katta bo'lishi kerak")
-    if (optom_price > base_price) return toast("Optom narx asosiy narxdan katta bo'lmasligi kerak")
+    if (base_price <= 0) return toast(`«${p.name}»: asosiy narxni kiriting`)
+    if (optom_price <= 0) return toast(`«${p.name}»: optom narxni kiriting`)
+    if (optom_price > base_price) return toast('Optom narx asosiy narxdan oshmasin')
     setSavingPid(p.id)
     try {
       await api.patch('/api/products/' + p.id, { base_price, optom_price })
@@ -546,64 +505,69 @@ function OwnerLists({ toast, onOpenCopy, onPricesChanged }) {
     }
   }
 
+  const isIdle = (c) => (c.sales || 0) <= 0 && (c.yuk_xatlari_count || 0) <= 0
+  const cabActive = cabs.filter((c) => !isIdle(c))
+  const cabIdle = cabs.filter(isIdle)
+  const cabIdleRow = (c) => (
+    <div className="card" key={c.staff.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <b>{c.staff.name}</b>
+        <small> {c.staff.role} · ulush {String(c.staff.share_pct).replace('.', ',')}%</small>
+      </div>
+      <button type="button" className="btn ghost sm" onClick={() => openCabinet(c.staff.id)}>
+        Ochish
+      </button>
+    </div>
+  )
+  const cabCard = (c) => (
+    <div className="card" key={c.staff.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <div>
+        <b>{c.staff.name}</b>
+        <small> {c.staff.role} · ulush {String(c.staff.share_pct).replace('.', ',')}%</small>
+      </div>
+      <small>Sotuv: {fmt(c.sales)} so'm · To'landi: {fmt(c.paid)} so'm · Qarz: {fmt(c.debt)} so'm</small>
+      <small>
+        Yuk xatlari: {c.yuk_xatlari_count} · Do'konlar: {c.stores_count} · Qabul qilingan to'lovlar:{' '}
+        {fmt(c.payments_received)} so'm
+      </small>
+      <small>
+        Ulush: hisoblandi {fmt(c.ulush?.accrued || 0)} · olindi {fmt(c.ulush?.withdrawn || 0)} · qoldiq{' '}
+        <b>{fmt(c.ulush?.balance || 0)} so'm</b>
+      </small>
+      <div className="btnrow" style={{ marginTop: 4 }}>
+        <button type="button" className="btn ghost sm" onClick={() => openCabinet(c.staff.id)}>
+          Kabinetni ochish
+        </button>
+        {(c.ulush?.balance || 0) > 0 && (
+          <button
+            type="button"
+            className="btn dark sm"
+            onClick={() => {
+              setWithdrawTarget(c)
+              setWAmount(String(c.ulush.balance))
+              setWMethod('naqd')
+            }}
+          >
+            Ulush berish
+          </button>
+        )}
+      </div>
+    </div>
+  )
+
   return (
     <>
-      <div className="slabel" style={{ paddingLeft: 2, marginTop: 6 }}>Faol sotuvchilar kabinetlari</div>
-      {(() => {
-        const activeCabs = cabs.filter((c) => c.sales > 0 || c.yuk_xatlari_count > 0 || (c.ulush?.balance || 0) > 0)
-        const otherCabs = cabs.filter((c) => !(c.sales > 0 || c.yuk_xatlari_count > 0 || (c.ulush?.balance || 0) > 0))
-        const renderCab = (c) => (
-          <div className="card" key={c.staff.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <div>
-              <b>{c.staff.name}</b>
-              <small> {c.staff.role} · ulush {String(c.staff.share_pct).replace('.', ',')}%</small>
-            </div>
-            <small>Sotuv: {fmt(c.sales)} so'm · To'landi: {fmt(c.paid)} so'm · Qarz: {fmt(c.debt)} so'm</small>
-            <small>
-              Yuk xatlari: {c.yuk_xatlari_count} · Do'konlar: {c.stores_count} · Qabul qilingan to'lovlar:{' '}
-              {fmt(c.payments_received)} so'm
-            </small>
-            <small>
-              Ulush: hisoblandi {fmt(c.ulush?.accrued || 0)} · olindi {fmt(c.ulush?.withdrawn || 0)} · qoldiq{' '}
-              <b>{fmt(c.ulush?.balance || 0)} so'm</b>
-            </small>
-            <div className="btnrow" style={{ marginTop: 4 }}>
-              <button type="button" className="btn ghost sm" onClick={() => openCabinet(c.staff.id)}>
-                Kabinetni ochish
-              </button>
-              {(c.ulush?.balance || 0) > 0 && (
-                <button
-                  type="button"
-                  className="btn dark sm"
-                  onClick={() => {
-                    setWithdrawTarget(c)
-                    setWAmount(String(c.ulush.balance))
-                    setWMethod('naqd')
-                  }}
-                >
-                  Ulush berish
-                </button>
-              )}
-            </div>
-          </div>
-        )
-        return (
-          <>
-            {activeCabs.length === 0 && <div className="duemeta">Faol sotuvlar hali yo'q.</div>}
-            {activeCabs.map(renderCab)}
-            {otherCabs.length > 0 && (
-              <details className="doc-details">
-                <summary>Boshqa kabinetlar ({otherCabs.length}) — sotuvsiz</summary>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
-                  {otherCabs.map(renderCab)}
-                </div>
-              </details>
-            )}
-          </>
-        )
-      })()}
+      <div className="slabel" style={{ paddingLeft: 2, marginTop: 6 }}>Barcha kabinetlar</div>
+      {cabActive.length === 0 && <div className="duemeta">Hozircha sotuv qayd etilmagan.</div>}
+      {cabActive.map((c) => cabCard(c))}
+      {cabIdle.length > 0 && (
+        <>
+          <div className="slabel" style={{ paddingLeft: 2, marginTop: 6 }}>Sotuvsiz kabinetlar</div>
+          {cabIdle.map((c) => cabIdleRow(c))}
+        </>
+      )}
 
-      <div className="slabel" style={{ paddingLeft: 2, marginTop: 6 }}>Barcha do'konlar, yuk xatlari va pul hisobi</div>
+      <div className="slabel" style={{ paddingLeft: 2, marginTop: 6 }}>Umumiy hisob: do'konlar, yuk xatlari, pul</div>
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div className="srow total"><span>Jami sotuv</span><b>{fmt(tot.sales)} so'm</b></div>
         <div className="srow"><span>Jami to'landi</span><b>{fmt(tot.paid)} so'm</b></div>
@@ -616,10 +580,28 @@ function OwnerLists({ toast, onOpenCopy, onPricesChanged }) {
         )}
       </div>
 
+      <div className="slabel" style={{ paddingLeft: 2, marginTop: 6 }}>Barcha do'konlar</div>
+      {stores.length === 0 && <div className="duemeta">Do'konlar yo'q.</div>}
+      {stores.map((st) => {
+        const dw = daysWord(st.days_left)
+        return (
+          <div className="card" key={st.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div className="ohead">
+              <b>{st.name}</b>
+              {st.debt > 0 ? <span className={'bg ' + dw.cls}>{dw.text}</span> : <span className="bg green">Qarzsiz</span>}
+            </div>
+            <small>
+              Qarz: <b className={st.debt > 0 ? 'neg' : 'pos'}>{fmt(st.debt)} so'm</b> · Ochiq yuk xatlari: {st.open_count} · Oxirgisi:{' '}
+              {st.last_yukxati ? '№ ' + st.last_yukxati : '—'}
+            </small>
+          </div>
+        )
+      })}
+
       <div className="slabel" style={{ paddingLeft: 2, marginTop: 6 }}>Mijozlar katalogi narxlari (umumiy)</div>
-      <div className="note warn">
+      <div className="note">
         <Icon name="i-alert" />
-        Katalogda darhol ko'rinadi — bu narxlar barcha mijozlarga hamda o'z narxini kiritmagan sotuvchilarga qo'llanadi.
+        <span>Bu narxlar mijozlar katalogida va reklama matnida darhol ko'rinadi — saqlaganingizdan keyin katalog yangilanadi.</span>
       </div>
       {prods.map((p) => {
         const d = priceDraft[p.id] || { base: String(p.base_price), optom: String(p.optom_price) }
@@ -628,9 +610,8 @@ function OwnerLists({ toast, onOpenCopy, onPricesChanged }) {
             <b>{p.name} · {p.weight}</b>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               <div className="fld">
-                <label htmlFor={`${uid}-pb-${p.id}`}>Asosiy narx</label>
+                <label>Asosiy narx</label>
                 <input
-                  id={`${uid}-pb-${p.id}`}
                   className="inp num"
                   inputMode="numeric"
                   value={d.base}
@@ -638,9 +619,8 @@ function OwnerLists({ toast, onOpenCopy, onPricesChanged }) {
                 />
               </div>
               <div className="fld">
-                <label htmlFor={`${uid}-po-${p.id}`}>Optom narx</label>
+                <label>Optom narx</label>
                 <input
-                  id={`${uid}-po-${p.id}`}
                   className="inp num"
                   inputMode="numeric"
                   value={d.optom}
@@ -687,7 +667,7 @@ function OwnerLists({ toast, onOpenCopy, onPricesChanged }) {
             <div className="card" key={y.id} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
               <b>№ {y.number} · {y.buyer}</b>
               <small>{dmy(y.date)} · {fmt(y.total)} so'm · qarz {fmt(y.debt)} so'm</small>
-              <small>Yozgan: {y.created_by || y.seller || y.created_by_name || y.staff_name || '—'}</small>
+              <small>Yozgan: {y.created_by || y.seller || '—'}</small>
             </div>
           ))}
           {cab.yukxati.length < cab.cabinet.yuk_xatlari_count && (
@@ -704,8 +684,8 @@ function OwnerLists({ toast, onOpenCopy, onPricesChanged }) {
             <div className="srow"><span>Qoldiq</span><b>{fmt(withdrawTarget.ulush.balance)} so'm</b></div>
           </div>
           <div className="fld">
-            <label htmlFor={uid + '-wamt'}>Summa, so'm</label>
-            <input id={uid + '-wamt'} className="inp num" inputMode="numeric" value={wAmount} onChange={(e) => setWAmount(e.target.value.replace(/\D/g, ''))} />
+            <label>Summa, so'm</label>
+            <input className="inp num" inputMode="numeric" value={wAmount} onChange={(e) => setWAmount(e.target.value.replace(/\D/g, ''))} />
           </div>
           <div className="fld">
             <label>Turi</label>
@@ -723,16 +703,37 @@ function OwnerLists({ toast, onOpenCopy, onPricesChanged }) {
   )
 }
 
+// Nusxa holati sessiya ichida eslab qolinadi: matn o'zgarmagan bo'lsa, sahifaga qayta kirganda ham
+// «Nusxalandi» ko'rinadi (6.12).
+const COPY_SIG_KEY = 'bd_stores_copy_sig'
+const textSig = (t) => `${t.length}:${t.slice(0, 60)}:${t.slice(-60)}`
+const readCopiedSig = () => {
+  try {
+    return sessionStorage.getItem(COPY_SIG_KEY) || ''
+  } catch (e) {
+    return ''
+  }
+}
+const writeCopiedSig = (sig) => {
+  try {
+    sessionStorage.setItem(COPY_SIG_KEY, sig)
+  } catch (e) {
+    /* sessionStorage yopiq bo'lsa — holat shu sahifada qoladi */
+  }
+}
+
 export function StoresCopyView({ onBack, toast }) {
   const [text, setText] = useState(null)
   const [err, setErr] = useState(null)
-  const [copied, setCopied] = useState(false)
+  const [copiedSig, setCopiedSig] = useState('')
 
   const load = useCallback(async () => {
     try {
       setErr(null)
       const r = await api.get('/api/export/stores-text')
-      setText(r.text || '')
+      const t = r.text || ''
+      setText(t)
+      setCopiedSig(readCopiedSig() === textSig(t) ? textSig(t) : '')
     } catch (e) {
       setErr(errText(e))
     }
@@ -745,9 +746,15 @@ export function StoresCopyView({ onBack, toast }) {
   if (err) return <ErrorState text={err} onRetry={load} />
   if (text === null) return <Loading />
 
+  const sig = textSig(text)
+  const copied = copiedSig === sig
+
   const copyAll = async () => {
     const ok = await copyText(text)
-    setCopied(!!ok)
+    if (ok) {
+      setCopiedSig(sig)
+      writeCopiedSig(sig)
+    }
     toast(ok ? 'Nusxalandi' : "Nusxalab bo'lmadi. Matnni qo'lda belgilang.")
   }
 
