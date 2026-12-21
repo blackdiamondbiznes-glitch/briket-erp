@@ -105,6 +105,7 @@ class OrderToYXIn(BaseModel):
     payment_type: str = "naqd"
     paid: int = 0
     due_date: DateT | None = None
+    staff_id: int | None = None
 
 
 @router.post("/orders/{oid}/to-yukxati")
@@ -121,12 +122,19 @@ def order_to_yukxati(oid: int, payload: OrderToYXIn, access: Access = Depends(re
     # Narx: xodimning o'z sotish narxi (7.2-band). Buyurtma narxi yuk xatiga ko'chirilmaydi.
     items = [{"product_id": i.product_id, "qty": i.qty} for i in o.items if i.product_id]
     note = f"Mijoz ilovasidan buyurtma № {o.code}" + (f" · {o.note}" if o.note else "")
+    override_sid = None
+    if access.is_owner and payload.staff_id:
+        st = db.get(m.Staff, payload.staff_id)
+        if not st or not st.is_active:
+            raise HTTPException(404, "Sotuvchi topilmadi")
+        override_sid = st.id
     try:
         yx = create_yukxati(
             db, access, store_id=payload.store_id,
             customer_name=f"{o.customer_name} · {o.phone} · {o.address}",
             yx_date=tashkent_today(), payment_type=payload.payment_type, items=items,
-            paid=payload.paid, due_date=payload.due_date, note=note, source_order_id=o.id)
+            paid=payload.paid, due_date=payload.due_date, note=note, source_order_id=o.id,
+            override_staff_id=override_sid)
     except IntegrityError:
         db.rollback()
         raise HTTPException(400, "Bu buyurtma uchun yuk xati allaqachon yaratilgan")

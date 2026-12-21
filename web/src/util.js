@@ -45,10 +45,9 @@ export function fmtDateTime(iso) {
   return `${parts.day}.${parts.month}.${parts.year} · ${parts.hour}:${parts.minute}`
 }
 
+const TASHKENT_ISO = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent' })
 export function todayInput() {
-  const d = new Date()
-  const p = (x) => String(x).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+  return TASHKENT_ISO.format(new Date())
 }
 
 export const ORDER_STATUS = {
@@ -152,7 +151,20 @@ export function cartCount(cart) {
 // Marshrutlash (History API)
 export function navigate(to) {
   if (window.location.pathname === to) return
-  window.history.pushState({}, '', to)
+  // Telegram Mini App parametrlari (#tgWebAppData=...) saqlanadi, shunda initData yo'qolmaydi.
+  window.history.pushState({}, '', to + window.location.search + window.location.hash)
   window.dispatchEvent(new PopStateEvent('popstate'))
   window.scrollTo(0, 0)
+}
+
+// SPA havola: oddiy bosishda sahifa qayta yuklanmaydi (Ctrl/o'rta tugma — oddiy havola kabi).
+export function spaLink(to) {
+  return {
+    href: to,
+    onClick: (e) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      e.preventDefault()
+      navigate(to)
+    },
+  }
 }

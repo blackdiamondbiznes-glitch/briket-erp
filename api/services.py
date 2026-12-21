@@ -330,7 +330,8 @@ def yx_for_view(db: Session, yx: m.YukXati, access: Access, scope_is_other: bool
 
 # ------------------------------------------------------------------ yuk xati yaratish
 def create_yukxati(db: Session, access: Access, *, store_id, customer_name, yx_date, payment_type,
-                   items: list[dict], paid, due_date, note, source_order_id=None) -> m.YukXati:
+                   items: list[dict], paid, due_date, note, source_order_id=None,
+                   override_staff_id: int | None = None) -> m.YukXati:
     th = threshold(db)
     store = db.get(m.Store, store_id) if store_id else None
     if store_id and store is None:
@@ -377,7 +378,7 @@ def create_yukxati(db: Session, access: Access, *, store_id, customer_name, yx_d
         number=number, date=yx_date or tashkent_today(),
         store_id=store.id if store else None,
         customer_name=(customer_name or "").strip() or (store.name if store else "Mijoz"),
-        staff_id=access.staff_id, created_by_user_id=access.user_id,
+        staff_id=(override_staff_id if (access.is_owner and override_staff_id) else access.staff_id), created_by_user_id=access.user_id,
         payment_type=payment_type, total=total, paid=paid_v,
         paid_by_user_id=access.user_id if paid_v > 0 else None,
         due_date=due_date, note=note or "", source_order_id=source_order_id,
@@ -471,11 +472,11 @@ def ulush_payload(db: Session, staff: m.Staff) -> dict:
     ledger = []
     for y in yxs[:10]:
         buyer = y.store.name if y.store else (y.customer_name or "Mijoz")
-        ledger.append({"date": y.date.isoformat(), "title": f"{dm(y.date)} · {buyer} savdosi",
+        ledger.append({"date": y.date.isoformat(), "title": f"{dmy(y.date)} · {buyer} savdosi",
                        "sub": f"{fmt(y.total)} so'm × {('%g' % staff.share_pct)}%",
                        "amount": round(y.total * staff.share_pct / 100), "kind": "in"})
     for w in wds[:10]:
-        ledger.append({"date": w.date.isoformat(), "title": f"{dm(w.date)} · Ulush olindi",
+        ledger.append({"date": w.date.isoformat(), "title": f"{dmy(w.date)} · Ulush olindi",
                        "sub": w.method.capitalize(), "amount": -w.amount, "kind": "out"})
     ledger.sort(key=lambda x: x["date"], reverse=True)
     return {"staff_id": staff.id, "name": staff.name, "share_pct": staff.share_pct,
@@ -603,16 +604,22 @@ def create_order(db: Session, *, phone: str, address: str, note: str, customer_n
         raise HTTPException(400, "Savat bo'sh")
     th = threshold(db)
     rows, total = [], 0
+    need: dict[int, tuple[m.Product, int]] = {}
     for it in items:
         prod = db.get(m.Product, int(it.product_id))
         if not prod or not prod.is_active:
             raise HTTPException(404, "Mahsulot topilmadi")
         if it.qty <= 0:
             raise HTTPException(400, "Miqdor noto'g'ri")
+        prev_qty = need[prod.id][1] if prod.id in need else 0
+        need[prod.id] = (prod, prev_qty + it.qty)
         price = prod.optom_price if it.qty >= th else prod.base_price
         lt = price * it.qty
         total += lt
         rows.append((prod, it.qty, price, lt))
+    for _pid, (prod, req_qty) in need.items():
+        if req_qty > prod.stock:
+            raise HTTPException(400, f"«{prod.name}» omborda yetarli emas (qoldiq: {prod.stock} dona, so'ralgan: {req_qty})")
     code = allocate_number(db, "order_code", floor=db.scalar(select(func.max(m.Order.code))) or ORDER_FLOOR)
     token = secrets.token_urlsafe(24)
     order = m.Order(code=code, customer_name=(customer_name or "").strip() or "Mijoz",
@@ -669,7 +676,12 @@ def notifications_payload(db: Session, access: Access, limit: int, offset: int) 
         out.append({"id": n.id, "kind": n.kind, "title": n.title, "body": n.body, "status": n.status,
                     "created_at": iso_dt(n.created_at), "order_id": n.order_id,
                     "order": order_dict(o) if o else None})
-    return {"notifications": out, "total": total, "has_more": offset + len(out) < total}
+    new_orders_count = db.scalar(
+        select(func.count()).select_from(m.Notification)
+        .where(*where, m.Notification.kind == "order", m.Notification.status == "new")
+    ) or 0
+    return {"notifications": out, "total": total, "has_more": offset + len(out) < total,
+            "new_orders_count": new_orders_count}
 
 
 # ------------------------------------------------------------------ kirish so'rovlari

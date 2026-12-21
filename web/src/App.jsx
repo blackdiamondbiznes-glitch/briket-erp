@@ -3,7 +3,7 @@
 // /admin: faqat egasi. Server baribir tekshiradi; bu yerda UI uchun qo'shimcha to'siq.
 import { useEffect, useState } from 'react'
 import { api, errText } from './api'
-import { ErrorState, Loading, Sprite } from './ui'
+import { ErrorState, Icon, Loading, Sprite } from './ui'
 import MijozApp from './MijozApp'
 import YukApp from './YukApp'
 import AdminApp from './AdminApp'
@@ -30,7 +30,7 @@ function OwnerOnly({ children }) {
         if (alive) setSt({ loading: false, ok: !!me.is_owner, error: null })
       })
       .catch((e) => {
-        if (alive) setSt({ loading: false, ok: false, error: errText(e) })
+        if (alive) setSt({ loading: false, ok: false, error: errText(e), status: e && e.status })
       })
     return () => {
       alive = false
@@ -38,7 +38,22 @@ function OwnerOnly({ children }) {
   }, [])
 
   if (st.loading) return <Loading />
-  if (st.error) return <ErrorState text={st.error} onRetry={() => window.location.reload()} />
+  if (st.error) {
+    if (st.status === 401) {
+      return (
+        <ErrorState
+          title="Telegram orqali oching"
+          text={st.error || "Admin panel faqat Telegram Mini App ichida ochiladi."}
+          action={
+            <a className="btn primary" href="https://t.me/briketborbot" target="_blank" rel="noreferrer">
+              <Icon name="i-send" /> Telegramda ochish
+            </a>
+          }
+        />
+      )
+    }
+    return <ErrorState text={st.error} onRetry={() => window.location.reload()} />
+  }
   if (!st.ok) {
     return (
       <div className="m-root">

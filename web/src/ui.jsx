@@ -1,5 +1,5 @@
 // Umumiy UI komponentlari: ikonkalar, toast, modal/sheet, holatlar
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react'
 import icons from './icons.svg?raw'
 
 export function Sprite() {
@@ -39,25 +39,39 @@ export function ToastHost({ children, bottom = 100 }) {
   return (
     <ToastCtx.Provider value={show}>
       {children}
-      {msg && (
-        <div className="toast" style={{ bottom }} key={msg}>
-          {msg}
-        </div>
-      )}
+      <div aria-live="polite" aria-atomic="true">
+        {msg && (
+          <div className="toast" role="status" style={{ bottom }} key={msg}>
+            {msg}
+          </div>
+        )}
+      </div>
     </ToastCtx.Provider>
   )
 }
 
 // ---------------- Sheet (bottom sheet / markaziy modal) ----------------
 export function Sheet({ title, onClose, children, center = false, wide = false }) {
+  const titleId = useId()
+  const sheetRef = useRef(null)
+
   useEffect(() => {
+    const prevFocus = document.activeElement
     const onKey = (e) => e.key === 'Escape' && onClose && onClose()
     window.addEventListener('keydown', onKey)
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
+    const el = sheetRef.current
+    if (el) {
+      const target = el.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])') || el
+      try { target.focus({ preventScroll: true }) } catch { /* ignore */ }
+    }
     return () => {
       window.removeEventListener('keydown', onKey)
       document.body.style.overflow = prev
+      if (prevFocus && typeof prevFocus.focus === 'function') {
+        try { prevFocus.focus({ preventScroll: true }) } catch { /* ignore */ }
+      }
     }
   }, [onClose])
 
@@ -66,9 +80,16 @@ export function Sheet({ title, onClose, children, center = false, wide = false }
       className={'ovl' + (center ? ' center' : '')}
       onMouseDown={(e) => e.target === e.currentTarget && onClose && onClose()}
     >
-      <div className={'sheet' + (wide ? ' wide' : '')} role="dialog" aria-modal="true">
+      <div
+        ref={sheetRef}
+        tabIndex={-1}
+        className={'sheet' + (wide ? ' wide' : '')}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
         <div className="sheet-head">
-          <b>{title}</b>
+          <b id={titleId}>{title}</b>
           <button type="button" className="icbtn" onClick={onClose} aria-label="Yopish">
             <Icon name="i-x" />
           </button>
@@ -76,6 +97,37 @@ export function Sheet({ title, onClose, children, center = false, wide = false }
         <div className="sheet-body">{children}</div>
       </div>
     </div>
+  )
+}
+
+export function ConfirmSheet({
+  open,
+  title = 'Tasdiqlang',
+  message,
+  confirmLabel = 'Ha, tasdiqlayman',
+  cancelLabel = 'Bekor qilish',
+  danger = true,
+  onConfirm,
+  onCancel,
+}) {
+  if (!open) return null
+  return (
+    <Sheet title={title} onClose={onCancel} center>
+      {message && <p className="confirm-msg">{message}</p>}
+      <div className="btnrow">
+        <button type="button" className="btn ghost" style={{ flex: 1 }} onClick={onCancel}>
+          {cancelLabel}
+        </button>
+        <button
+          type="button"
+          className={'btn ' + (danger ? 'danger' : 'primary')}
+          style={{ flex: 1 }}
+          onClick={onConfirm}
+        >
+          {confirmLabel}
+        </button>
+      </div>
+    </Sheet>
   )
 }
 
@@ -89,16 +141,17 @@ export function Loading({ text = 'Yuklanmoqda…' }) {
   )
 }
 
-export function ErrorState({ text, onRetry }) {
+export function ErrorState({ title = "Ma'lumot yuklanmadi", text, onRetry, action }) {
   return (
     <div className="state">
       <div className="stateico err">
         <Icon name="i-alert" />
       </div>
-      <b>Ma'lumot yuklanmadi</b>
+      <b>{title}</b>
       <small>{text || "Server bilan aloqa yo'q. Qayta urinib ko'ring."}</small>
+      {action}
       {onRetry && (
-        <button type="button" className="btn primary sm" onClick={onRetry}>
+        <button type="button" className="btn primary" onClick={onRetry}>
           <Icon name="i-refresh" /> Qayta urinish
         </button>
       )}
@@ -217,6 +270,7 @@ export function DateInput({ value, onChange, placeholder = 'kk.oo.yyyy', ...rest
           onChange(e.target.value || '')
         }}
       />
+      {bad && <div className="fld-err" role="alert">Sana noto'g'ri</div>}
     </div>
   )
 }

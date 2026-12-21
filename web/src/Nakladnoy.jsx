@@ -49,8 +49,10 @@ export function NakladnoyBody({ yx, onCopy, onSend, onEdit, sendLabel = 'Yuboris
         </div>
       </div>
 
-      <div className="slabel" style={{ paddingLeft: 2 }}>Nakladnoy matni</div>
-      <div className="docbox">{yx.doc_text}</div>
+      <details className="doc-details">
+        <summary>Matn ko'rinishi</summary>
+        <div className="docbox">{yx.doc_text}</div>
+      </details>
 
       {(onCopy || onSend || onEdit) && (
         <div className="btnrow" style={{ flexWrap: 'wrap' }}>

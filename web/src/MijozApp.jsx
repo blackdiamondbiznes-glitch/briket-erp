@@ -1,9 +1,9 @@
 // MIJOZLAR ILOVASI (@briket_mijoz_bot) — katalog, savat, buyurtmalar, aloqa
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { api, errText } from './api'
-import { Empty, ErrorState, Icon, Loading, Logo, Sheet, ToastHost, useToast } from './ui'
+import { ConfirmSheet, Empty, ErrorState, Icon, Loading, Logo, Sheet, ToastHost, useToast } from './ui'
 import Gallery, { PhotoCount, productImages } from './Gallery'
-import { cartCount, fmt, loadLS, normPhone, orderStatus, saveLS, som } from './util'
+import { fmt, loadLS, normPhone, orderStatus, saveLS, som } from './util'
 
 const TABS = [
   { key: 'katalog', label: 'Katalog', icon: 'i-grid' },
@@ -41,9 +41,27 @@ function MijozInner() {
     try {
       setState({ loading: true, error: null })
       const [cat, st] = await Promise.all([api.get('/api/catalog'), api.get('/api/settings/public')])
-      setProducts(cat.products || [])
+      const list = cat.products || []
+      setProducts(list)
       setThreshold(cat.optom_threshold || 100)
       setSettings(st || {})
+      const byId = new Map(list.map((p) => [String(p.id), p]))
+      setCart((prev) => {
+        let dirty = false
+        const next = {}
+        for (const [k, v] of Object.entries(prev || {})) {
+          const prod = byId.get(String(k))
+          const q = Number(v) || 0
+          if (!prod || q <= 0 || prod.stock <= 0) {
+            dirty = true
+            continue
+          }
+          const clamped = Math.min(q, prod.stock)
+          if (clamped !== q) dirty = true
+          next[k] = clamped
+        }
+        return dirty ? next : prev
+      })
       setState({ loading: false, error: null })
     } catch (e) {
       setState({ loading: false, error: errText(e) })
@@ -67,12 +85,23 @@ function MijozInner() {
   }, [products, cart, threshold])
 
   const total = cartItems.reduce((a, it) => a + it.qty * it.price, 0)
-  const count = cartCount(cart)
+  const count = cartItems.reduce((a, it) => a + it.qty, 0)
 
   const addToCart = (p, qty) => {
-    setCart((prev) => ({ ...prev, [p.id]: Math.max(0, qty) }))
+    const capped = Math.min(Math.max(0, qty), Math.max(0, p.stock || 0))
+    setCart((prev) => {
+      const next = { ...prev }
+      if (capped <= 0) delete next[p.id]
+      else next[p.id] = capped
+      return next
+    })
   }
   const setCartQty = (p, qty) => {
+    const maxStock = Math.max(0, p.stock || 0)
+    if (qty > maxStock) {
+      toast(`Omborda faqat ${maxStock} dona qoldi`)
+      qty = maxStock
+    }
     setCart((prev) => {
       const next = { ...prev }
       if (qty <= 0) delete next[p.id]
@@ -96,7 +125,7 @@ function MijozInner() {
   const title = {
     katalog: ['Katalog', products.length ? `${products.length} xil briket` : ''],
     savat: ['Savat', count ? `${count} dona` : ''],
-    buyurtmalar: ['Buyurtmalarim', 'Telefon bo\'yicha'],
+    buyurtmalar: ['Buyurtmalarim', 'Shu qurilmada saqlangan buyurtmalar'],
     aloqa: ['Aloqa', 'Black Diamond'],
   }[tab]
 
@@ -278,11 +307,18 @@ function ProductSheet({ p, threshold, inCart, onAdd, onClose }) {
           </div>
         </div>
         <div className="qty">
-          <button type="button" onClick={() => setQty((q) => Math.max(1, q - 1))} aria-label="Kamaytirish">−</button>
+          <button type="button" onClick={() => setQty((q) => Math.max(1, q - 1))} disabled={qty <= 1} aria-label="Kamaytirish">−</button>
           <b>{qty}</b>
-          <button type="button" onClick={() => setQty((q) => Math.min(max || 1, q + 1))} aria-label="Oshirish">+</button>
+          <button type="button" onClick={() => setQty((q) => Math.min(max || 1, q + 1))} disabled={out || qty >= max} aria-label="Oshirish">+</button>
         </div>
       </div>
+
+      {!out && qty >= max && (
+        <div className="note warn">
+          <Icon name="i-alert" />
+          Omborda jami {max} dona mavjud — bundan ortiq qo'shib bo'lmaydi.
+        </div>
+      )}
 
       {opt && (
         <div className="note ok">
@@ -321,13 +357,14 @@ function CartTab({ items, total, count, threshold, onChangeQty, onCheckout, onGo
             <div className="ci-info">
               <b>{p.name} <span style={{ fontWeight: 600, color: 'var(--coal-400)' }}>· {p.weight}</span></b>
               <small>{fmt(price)} so'm/dona{qty >= threshold ? ' · optom' : ''}</small>
+              {qty >= p.stock && <small className="stock-cap">Maksimal qoldiq: {p.stock} dona</small>}
             </div>
             <div className="ci-right">
               <span className="ci-sum">{som(qty * price)}</span>
               <div className="qty sm">
                 <button type="button" onClick={() => onChangeQty(p, qty - 1)} aria-label="Kamaytirish">−</button>
                 <b>{qty}</b>
-                <button type="button" onClick={() => onChangeQty(p, qty + 1)} aria-label="Oshirish">+</button>
+                <button type="button" onClick={() => onChangeQty(p, qty + 1)} disabled={qty >= p.stock} aria-label="Oshirish">+</button>
               </div>
             </div>
           </div>
@@ -366,6 +403,7 @@ function orderTokenFor(id) {
 }
 
 function CheckoutSheet({ items, total, threshold, onClose, onSuccess, toast }) {
+  const uid = useId()
   const [name, setName] = useState(() => loadLS('bd_name', ''))
   const [phone, setPhoneVal] = useState(() => loadLS('bd_phone', ''))
   const [address, setAddress] = useState(() => loadLS('bd_address', ''))
@@ -407,20 +445,20 @@ function CheckoutSheet({ items, total, threshold, onClose, onSuccess, toast }) {
       </div>
 
       <div className="fld">
-        <label>Ismingiz (ixtiyoriy)</label>
-        <input className="inp" placeholder="Masalan: Dilnoza Rahimova" value={name} onChange={(e) => setName(e.target.value)} />
+        <label htmlFor={uid + '-name'}>Ismingiz (ixtiyoriy)</label>
+        <input id={uid + '-name'} className="inp" placeholder="Masalan: Dilnoza Rahimova" value={name} onChange={(e) => setName(e.target.value)} />
       </div>
       <div className="fld">
-        <label>Telefon raqam *</label>
-        <input className="inp" type="tel" inputMode="tel" placeholder="+998 90 123 45 67" value={phone} onChange={(e) => setPhoneVal(e.target.value)} />
+        <label htmlFor={uid + '-phone'}>Telefon raqam *</label>
+        <input id={uid + '-phone'} className="inp" type="tel" inputMode="tel" placeholder="+998 90 123 45 67" value={phone} onChange={(e) => setPhoneVal(e.target.value)} />
       </div>
       <div className="fld">
-        <label>Yetkazib berish manzili *</label>
-        <input className="inp" placeholder="Tuman, mavze, ko'cha, uy" value={address} onChange={(e) => setAddress(e.target.value)} />
+        <label htmlFor={uid + '-addr'}>Yetkazib berish manzili *</label>
+        <input id={uid + '-addr'} className="inp" placeholder="Tuman, mavze, ko'cha, uy" value={address} onChange={(e) => setAddress(e.target.value)} />
       </div>
       <div className="fld">
-        <label>Izoh (ixtiyoriy)</label>
-        <textarea className="inp" rows={2} placeholder="Masalan: Ertalab 10:00 gacha yetkazib bering" value={note} onChange={(e) => setNote(e.target.value)} />
+        <label htmlFor={uid + '-note'}>Izoh (ixtiyoriy)</label>
+        <textarea id={uid + '-note'} className="inp" rows={2} placeholder="Masalan: Ertalab 10:00 gacha yetkazib bering" value={note} onChange={(e) => setNote(e.target.value)} />
       </div>
 
       <div className="note">
@@ -461,6 +499,7 @@ function OrdersTab({ toast, onGoCatalog }) {
   const [orders, setOrders] = useState(null)
   const [state, setState] = useState({ loading: false, error: null })
   const [busy, setBusy] = useState(null)
+  const [confirmOrder, setConfirmOrder] = useState(null)
 
   const fetchOrders = useCallback(async () => {
     const tokens = loadLS(ORDER_TOKENS_KEY, []).map((x) => x.token)
@@ -483,8 +522,10 @@ function OrdersTab({ toast, onGoCatalog }) {
     fetchOrders()
   }, [fetchOrders])
 
-  const cancel = async (o) => {
-    if (!window.confirm(`№ ${o.code} buyurtma bekor qilinsinmi?`)) return
+  const confirmCancel = async () => {
+    const o = confirmOrder
+    if (!o) return
+    setConfirmOrder(null)
     setBusy(o.id)
     try {
       await api.post(`/api/orders/${o.id}/cancel`, {}, { headers: { 'X-Order-Token': orderTokenFor(o.id) } })
@@ -501,7 +542,7 @@ function OrdersTab({ toast, onGoCatalog }) {
     <>
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div className="slabel">Buyurtmalarim</div>
-        <small style={{ fontSize: 10.5, color: 'var(--coal-400)', fontWeight: 600 }}>
+        <small style={{ fontSize: 12, color: 'var(--coal-500)', fontWeight: 600 }}>
           Buyurtmalar shu qurilmada saqlangan buyurtma kodlari bo'yicha ko'rsatiladi.
         </small>
       </div>
@@ -510,7 +551,7 @@ function OrdersTab({ toast, onGoCatalog }) {
       {state.error && <ErrorState text={state.error} onRetry={() => fetchOrders()} />}
 
       {!state.loading && !state.error && orders && orders.length === 0 && (
-        <Empty icon="i-receipt" title="Buyurtmalar topilmadi" text="Bu raqam bilan hozircha buyurtma berilmagan.">
+        <Empty icon="i-receipt" title="Buyurtmalar topilmadi" text="Hozircha buyurtma bermagansiz.">
           <button type="button" className="btn primary sm" onClick={onGoCatalog}>Katalogga o'tish</button>
         </Empty>
       )}
@@ -533,7 +574,7 @@ function OrdersTab({ toast, onGoCatalog }) {
             <div className="ofoot">
               <span className="osum">{som(o.total)}</span>
               {canCancel && (
-                <button type="button" className="btn ghost xs" disabled={busy === o.id} onClick={() => cancel(o)}>
+                <button type="button" className="btn ghost xs" disabled={busy === o.id} onClick={() => setConfirmOrder(o)}>
                   {busy === o.id ? '…' : 'Bekor qilish'}
                 </button>
               )}
@@ -544,6 +585,14 @@ function OrdersTab({ toast, onGoCatalog }) {
           </div>
         )
       })}
+      <ConfirmSheet
+        open={!!confirmOrder}
+        title="Buyurtmani bekor qilish"
+        message={confirmOrder ? `№ ${confirmOrder.code} buyurtma bekor qilinsinmi?` : ''}
+        confirmLabel="Ha, bekor qilish"
+        onConfirm={confirmCancel}
+        onCancel={() => setConfirmOrder(null)}
+      />
     </>
   )
 }

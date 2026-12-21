@@ -1,12 +1,12 @@
 // YUK XATI ILOVASI (@briketborbot) — xodimlar uchun
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, errText } from './api'
 import Gallery, { productImages } from './Gallery'
 import { LockedScreen, MyPricesView, OwnerCabinet, StoresCopyView } from './YukExtras'
-import { DateInput, Empty, ErrorState, Icon, Loading, Logo, Sheet, ToastHost, useToast } from './ui'
+import { ConfirmSheet, DateInput, Empty, ErrorState, Icon, Loading, Logo, Sheet, ToastHost, useToast } from './ui'
 import { NakladnoyBody } from './Nakladnoy'
 import {
-  copyText, daysWord, dmy, fmt, fmtDateTime, initials, loadLS, normPhone, saveLS, shareText, som, todayInput,
+  copyText, daysWord, dmy, fmt, fmtDateTime, initials, loadLS, navigate, normPhone, saveLS, shareText, som, todayInput,
 } from './util'
 
 const TABS = [
@@ -35,6 +35,23 @@ function mergeMyPrices(products, rows) {
   })
 }
 
+function shortStaffName(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean)
+  if (parts.length <= 1) return parts[0] || 'Xodim'
+  if (parts.join(' ').length <= 15) return parts.join(' ')
+  return `${parts[0]} ${parts[parts.length - 1][0]}.`.trim()
+}
+
+function cleanNotifBody(title, body) {
+  if (!body) return ''
+  const lines = String(body).split('\n')
+  const norm = (s) => String(s || '').replace(/^[^\p{L}\p{N}]+/u, '').trim().toLowerCase()
+  if (lines.length > 1 && norm(lines[0]) && norm(lines[0]) === norm(title)) {
+    return lines.slice(1).join('\n').replace(/^\n+/, '')
+  }
+  return body
+}
+
 export default function YukApp() {
   const [me, setMe] = useState(null)
   const [meErr, setMeErr] = useState(null)
@@ -43,13 +60,28 @@ export default function YukApp() {
       setMeErr(null)
       setMe(await api.get('/api/me'))
     } catch (e) {
-      setMeErr(errText(e))
+      setMeErr({ message: errText(e), status: e && e.status })
     }
   }, [])
   useEffect(() => {
     loadMe()
   }, [loadMe])
-  if (meErr) return <ErrorState text={meErr} onRetry={loadMe} />
+  if (meErr) {
+    if (meErr.status === 401) {
+      return (
+        <ErrorState
+          title="Telegram orqali oching"
+          text={meErr.message || "Bu ilova faqat Telegram Mini App ichida ishlaydi."}
+          action={
+            <a className="btn primary" href="https://t.me/briketborbot" target="_blank" rel="noreferrer">
+              <Icon name="i-send" /> Telegramda ochish
+            </a>
+          }
+        />
+      )
+    }
+    return <ErrorState text={meErr.message} onRetry={loadMe} />
+  }
   if (!me) return <Loading />
   if (!me.approved) return <LockedScreen me={me} onChanged={loadMe} />
   return (
@@ -72,19 +104,55 @@ function YukInner({ me }) {
   const [settings, setSettings] = useState({})
   const [base, setBase] = useState({ loading: true, error: null })
   const [notifs, setNotifs] = useState([])
-  const [notifsMeta, setNotifsMeta] = useState({ total: 0, hasMore: false })
+  const [notifsMeta, setNotifsMeta] = useState({ total: 0, hasMore: false, newOrdersCount: 0 })
   const [pendingReqs, setPendingReqs] = useState(0)
+  const [cancelOrderTarget, setCancelOrderTarget] = useState(null)
   const [tab, setTab] = useState('sotuv')
   const [views, setViews] = useState([])
+  const viewsRef = useRef(views)
+  viewsRef.current = views
   const [pendingYx, setPendingYx] = useState(null)
   const view = views.length ? views[views.length - 1] : null
-  const pushView = (v) => setViews((st) => [...st, v])
-  const popView = () => setViews((st) => st.slice(0, -1))
-  const replaceView = (v) => setViews((st) => (st.length ? [...st.slice(0, -1), v] : [v]))
-  const navRoot = (v) => setViews(v ? [v] : [])
+  const pushView = useCallback((v) => {
+    try { window.history.pushState({ bdView: true }, '') } catch { /* ignore */ }
+    setViews((st) => [...st, v])
+  }, [])
+  const popView = useCallback(() => {
+    if (window.history.state && window.history.state.bdView) {
+      window.history.back()
+      return
+    }
+    setViews((st) => st.slice(0, -1))
+  }, [])
+  const replaceView = useCallback((v) => setViews((st) => (st.length ? [...st.slice(0, -1), v] : [v])), [])
+  const navRoot = useCallback((v) => {
+    if (v && viewsRef.current.length === 0) {
+      try { window.history.pushState({ bdView: true }, '') } catch { /* ignore */ }
+    }
+    setViews(v ? [v] : [])
+  }, [])
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [views])
+  useEffect(() => {
+    const onPop = () => {
+      if (viewsRef.current.length > 0) {
+        setViews((st) => st.slice(0, -1))
+      }
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+  useEffect(() => {
+    const bb = typeof window !== 'undefined' && window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.BackButton
+    if (!bb) return
+    if (views.length > 0) {
+      try { bb.show() } catch { /* ignore */ }
+      try { bb.onClick(popView) } catch { /* ignore */ }
+      return () => { try { bb.offClick(popView) } catch { /* ignore */ } }
+    }
+    try { bb.hide() } catch { /* ignore */ }
+  }, [views.length, popView])
 
   // Telegram xabaridagi havolalar: /yuk?ruxsat=ID&amal=tasdiqlash|rad (egasi) yoki /yuk?buyurtma=ID&amal=qabul|yuk|bekor
   useEffect(() => {
@@ -123,7 +191,11 @@ function YukInner({ me }) {
     try {
       const r = await api.get('/api/notifications?limit=30&offset=0')
       setNotifs(r.notifications || [])
-      setNotifsMeta({ total: r.total ?? (r.notifications || []).length, hasMore: !!r.has_more })
+      setNotifsMeta({
+        total: r.total ?? (r.notifications || []).length,
+        hasMore: !!r.has_more,
+        newOrdersCount: r.new_orders_count ?? 0,
+      })
     } catch (e) {
       /* jim */
     }
@@ -133,7 +205,11 @@ function YukInner({ me }) {
     try {
       const r = await api.get('/api/notifications?limit=30&offset=' + notifs.length)
       setNotifs((prev) => [...prev, ...(r.notifications || [])])
-      setNotifsMeta({ total: r.total ?? 0, hasMore: !!r.has_more })
+      setNotifsMeta((prev) => ({
+        total: r.total ?? 0,
+        hasMore: !!r.has_more,
+        newOrdersCount: r.new_orders_count ?? prev.newOrdersCount,
+      }))
     } catch (e) {
       toast(errText(e))
     }
@@ -179,6 +255,7 @@ function YukInner({ me }) {
 
 
   const newOrders = notifs.filter((n) => n.kind === 'order' && n.status === 'new' && n.order && n.order.status === 'yangi')
+  const newOrdersCount = Math.max(notifsMeta.newOrdersCount || 0, newOrders.length)
 
   const openTab = (k) => {
     setTab(k)
@@ -209,11 +286,16 @@ function YukInner({ me }) {
             <div className="shright">
               <button type="button" className="bellbtn" onClick={openXabarlar} aria-label="Xabarlar">
                 <Icon name="i-bell" />
-                {newOrders.length > 0 && <i>{newOrders.length}</i>}
+                {newOrdersCount > 0 && <i>{newOrdersCount}</i>}
               </button>
-              <span className="suser">
+              <span className="suser" title={staff.name}>
                 <span className="av">{initials(staff.name)}</span>
-                {staff.name.split(' ')[0]} · {me.is_owner ? 'Egasi' : String(staff.share_pct).replace('.', ',') + '%'}
+                <span className="suser-name">{shortStaffName(staff.name)}</span>
+                {me.is_owner ? (
+                  <span className="suser-pill">Egasi</span>
+                ) : (
+                  <span className="suser-pct">{String(staff.share_pct).replace('.', ',')}%</span>
+                )}
               </span>
             </div>
           </div>
@@ -297,17 +379,7 @@ function YukInner({ me }) {
                       toast(errText(e))
                     }
                   }}
-                  onCancel={async (order) => {
-                    if (!window.confirm(`№ ${order.code} buyurtma bekor qilinsinmi?`)) return
-                    try {
-                      await api.post(`/api/orders/${order.id}/status`, { status: 'bekor' })
-                      toast(`Buyurtma № ${order.code} bekor qilindi`)
-                      loadNotifs()
-                      refreshBase()
-                    } catch (e) {
-                      toast(errText(e))
-                    }
-                  }}
+                  onCancel={(order) => setCancelOrderTarget(order)}
                   onToYukXati={async (order, payload) => {
                     try {
                       const yx = await api.post(`/api/orders/${order.id}/to-yukxati`, payload)
@@ -329,6 +401,7 @@ function YukInner({ me }) {
                   stores={storeDir.length ? storeDir : stores}
                   staffId={staff.id}
                   newOrders={newOrders}
+                  newOrdersCount={newOrdersCount}
                   onOpenXabarlar={openXabarlar}
                   toast={toast}
                   onCreated={onYukXatiCreated}
@@ -373,11 +446,30 @@ function YukInner({ me }) {
             >
               <Icon name={t.icon} />
               {t.label}
-              {t.key === 'sozlama' && newOrders.length > 0 && <i className="tbadge">{newOrders.length}</i>}
+              {t.key === 'sozlama' && newOrdersCount > 0 && <i className="tbadge">{newOrdersCount}</i>}
             </button>
           ))}
         </nav>
-
+        <ConfirmSheet
+          open={!!cancelOrderTarget}
+          title="Buyurtmani bekor qilish"
+          message={cancelOrderTarget ? `№ ${cancelOrderTarget.code} buyurtma bekor qilinsinmi?` : ''}
+          confirmLabel="Ha, bekor qilish"
+          onConfirm={async () => {
+            const order = cancelOrderTarget
+            setCancelOrderTarget(null)
+            if (!order) return
+            try {
+              await api.post(`/api/orders/${order.id}/status`, { status: 'bekor' })
+              toast(`Buyurtma № ${order.code} bekor qilindi`)
+              loadNotifs()
+              refreshBase()
+            } catch (e) {
+              toast(errText(e))
+            }
+          }}
+          onCancel={() => setCancelOrderTarget(null)}
+        />
       </div>
     </div>
   )
@@ -386,7 +478,7 @@ function YukInner({ me }) {
 /* =====================================================================
    SOTUV — yangi yuk xati yaratish
    ===================================================================== */
-function SotuvView({ products, threshold, stores, staffId, newOrders, onOpenXabarlar, toast, onCreated }) {
+function SotuvView({ products, threshold, stores, staffId, newOrders, newOrdersCount = 0, onOpenXabarlar, toast, onCreated }) {
   const [buyerType, setBuyerType] = useState('store')
   const [storeId, setStoreId] = useState('')
   const [customerName, setCustomerName] = useState('')
@@ -467,12 +559,16 @@ function SotuvView({ products, threshold, stores, staffId, newOrders, onOpenXaba
 
   return (
     <>
-      {newOrders.length > 0 && (
+      {(newOrders.length > 0 || newOrdersCount > 0) && (
         <button type="button" className="newbanner" onClick={onOpenXabarlar}>
           <span className="nbico"><Icon name="i-bell" /></span>
           <span style={{ minWidth: 0 }}>
-            <b>Yangi buyurtma — № {newOrders[0].order.code}</b>
-            <small>Mijozdan buyurtma · {newOrders[0].order.customer_name} · ko'rish uchun bosing</small>
+            <b>{newOrders.length > 0 ? `Yangi buyurtma — № ${newOrders[0].order.code}` : `${newOrdersCount} ta yangi buyurtma`}</b>
+            <small>
+              {newOrders.length > 0
+                ? `Mijozdan buyurtma · ${newOrders[0].order.customer_name} · ko'rish uchun bosing`
+                : "Xabarlar bo'limida ko'rish uchun bosing"}
+            </small>
           </span>
           <Icon name="i-chev" className="chev" />
         </button>
@@ -576,8 +672,8 @@ function SotuvView({ products, threshold, stores, staffId, newOrders, onOpenXaba
             </div>
           </div>
           <div className="fld">
-            <label>Sana</label>
-            <DateInput value={date} onChange={setDate} />
+            <label htmlFor="sotuv-date">Sana</label>
+            <DateInput id="sotuv-date" value={date} onChange={setDate} />
           </div>
         </div>
 
@@ -597,8 +693,9 @@ function SotuvView({ products, threshold, stores, staffId, newOrders, onOpenXaba
         {!fullPaid && (
           <div className="frow">
             <div className="fld">
-              <label>To'langan summa, so'm</label>
+              <label htmlFor="sotuv-paid">To'langan summa, so'm</label>
               <input
+                id="sotuv-paid"
                 className="inp num"
                 inputMode="numeric"
                 placeholder="0"
@@ -608,16 +705,17 @@ function SotuvView({ products, threshold, stores, staffId, newOrders, onOpenXaba
             </div>
             {debt > 0 && (
               <div className="fld">
-                <label>Qaytarish muddati</label>
-                <DateInput value={dueDate} onChange={setDueDate} />
+                <label htmlFor="sotuv-due">Qaytarish muddati</label>
+                <DateInput id="sotuv-due" value={dueDate} onChange={setDueDate} />
               </div>
             )}
           </div>
         )}
 
         <div className="fld">
-          <label>Izoh (ixtiyoriy)</label>
+          <label htmlFor="sotuv-note">Izoh (ixtiyoriy)</label>
           <input
+            id="sotuv-note"
             className="inp"
             placeholder="Masalan: ertalab yetkazilsin"
             value={note}
@@ -825,8 +923,8 @@ function PaymentSheet({ store, onClose, onDone, toast }) {
         <div className="srow"><span>To'lovdan keyin qoladi</span><b>{som(Math.max(store.debt - (parseInt(amount || '0', 10) || 0), 0))}</b></div>
       </div>
       <div className="fld">
-        <label>To'lov summasi, so'm</label>
-        <input className="inp num" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))} />
+        <label htmlFor="pay-amt">To'lov summasi, so'm</label>
+        <input id="pay-amt" className="inp num" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))} />
       </div>
       <div className="fld">
         <label>To'lov turi</label>
@@ -836,8 +934,8 @@ function PaymentSheet({ store, onClose, onDone, toast }) {
         </div>
       </div>
       <div className="fld">
-        <label>Izoh (ixtiyoriy)</label>
-        <input className="inp" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Masalan: qisman to'lov" />
+        <label htmlFor="pay-note">Izoh (ixtiyoriy)</label>
+        <input id="pay-note" className="inp" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Masalan: qisman to'lov" />
       </div>
       <button type="button" className="btn primary block" disabled={saving} onClick={submit}>
         <Icon name="i-check" /> {saving ? 'Saqlanmoqda…' : "To'lovni qabul qilish"}
@@ -955,8 +1053,8 @@ function WithdrawSheet({ data, onClose, onDone, toast }) {
         <div className="srow"><span>Qoldiq</span><b>{som(data.balance)}</b></div>
       </div>
       <div className="fld">
-        <label>Summa, so'm</label>
-        <input className="inp num" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))} />
+        <label htmlFor="ulush-amt">Summa, so'm</label>
+        <input id="ulush-amt" className="inp num" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))} />
       </div>
       <div className="fld">
         <label>Olish turi</label>
@@ -1114,6 +1212,14 @@ function SozlamaTab({ staff, settings, isOwner, pendingReqs, onOpen }) {
         </button>
       )}
 
+      {isOwner && (
+        <button type="button" className="mrow" onClick={() => navigate('/admin')}>
+          <span className="mico"><Icon name="i-grid" /></span>
+          <span>ERP / Admin panel<small>Boshqaruv paneli, mahsulotlar, ishlab chiqarish va ombor</small></span>
+          <Icon name="i-chev" className="chev" />
+        </button>
+      )}
+
       <button type="button" className="mrow" onClick={() => onOpen('reklama')}>
         <span className="mico"><Icon name="i-mega" /></span>
         <span>Reklama katalog<small>Matn tayyorlash va katalog havolasi</small></span>
@@ -1135,7 +1241,7 @@ function SozlamaTab({ staff, settings, isOwner, pendingReqs, onOpen }) {
 
       <div className="mrow" style={{ cursor: 'default' }}>
         <span className="mico"><Icon name="i-msg" /></span>
-        <span>Buyurtma boti<small>@briketborbot — mijozdan buyurtmalar shu yerga keladi</small></span>
+        <span>Buyurtma boti<small>{settings.bot_customer || '@briket_mijoz_bot'} — mijozdan buyurtmalar shu yerga keladi</small></span>
       </div>
 
       <div className="note">
@@ -1271,10 +1377,17 @@ function ReklamaView({ onBack, toast }) {
           <div className="adrow">
           <div className="ainfo">
             <b>{p.name} · {p.weight}</b>
-            <small>
-              Asosiy {fmt(p.base_price)} · Optom {fmt(p.optom_price)} so'm
-              {(p.base_source === 'admin' || p.optom_source === 'admin') && ' · admin narxi'}
-            </small>
+            <small>Asosiy {fmt(p.base_price)} · Optom {fmt(p.optom_price)} so'm</small>
+            <div className="adchips">
+              <span className={'bg ' + (p.base_source === 'admin' ? 'gray' : 'green')}>
+                {p.base_source === 'admin' ? 'Admin narxi' : 'Sizning narxingiz'}
+              </span>
+              {p.optom_source !== p.base_source && (
+                <span className={'bg ' + (p.optom_source === 'admin' ? 'gray' : 'amber')}>
+                  Optom: {p.optom_source === 'admin' ? 'admin' : 'sizning'}
+                </span>
+              )}
+            </div>
           </div>
           <button
             type="button"
@@ -1372,12 +1485,12 @@ function CardView({ onBack, toast, settings, onSaved }) {
           </div>
         </div>
         <div className="fld">
-          <label>Karta raqami</label>
-          <input className="inp num" inputMode="numeric" placeholder="8600 0000 0000 0000" value={num} onChange={(e) => setNum(e.target.value)} />
+          <label htmlFor="card-num">Karta raqami</label>
+          <input id="card-num" className="inp num" inputMode="numeric" placeholder="8600 0000 0000 0000" value={num} onChange={(e) => setNum(e.target.value)} />
         </div>
         <div className="fld">
-          <label>Karta egasi</label>
-          <input className="inp" placeholder="Qodirov B." value={holder} onChange={(e) => setHolder(e.target.value)} />
+          <label htmlFor="card-holder">Karta egasi</label>
+          <input id="card-holder" className="inp" placeholder="Qodirov B." value={holder} onChange={(e) => setHolder(e.target.value)} />
         </div>
       </div>
       <div className="ushare" style={{ padding: '14px 16px' }}>
@@ -1445,7 +1558,7 @@ function XabarlarView({ notifs, totalCount, hasMore, onLoadMore, openOrderId, on
               <b>{n.title}</b>
               <small>{fmtDateTime(n.created_at)}</small>
             </div>
-            <div className="nbody">{n.body}</div>
+            <div className="nbody">{cleanNotifBody(n.title, n.body)}</div>
             <div className="ohead">
               <span className={'bg ' + st[0]}>{st[1]}</span>
               {n.order && <span className="odate">Jami: {som(n.order.total)}</span>}
@@ -1540,8 +1653,8 @@ function OrderToYxSheet({ order, stores, staffId, toast, onClose, onSubmit }) {
       </div>
 
       <div className="fld">
-        <label>Do'kon (ixtiyoriy)</label>
-        <select className="inp" value={storeId} onChange={(e) => setStoreId(e.target.value)}>
+        <label htmlFor="oyx-store">Do'kon (ixtiyoriy)</label>
+        <select id="oyx-store" className="inp" value={storeId} onChange={(e) => setStoreId(e.target.value)}>
           <option value="">— Do'konsiz: mijoz nomi bilan —</option>
           {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
@@ -1566,13 +1679,13 @@ function OrderToYxSheet({ order, stores, staffId, toast, onClose, onSubmit }) {
       {!fullPaid && (
         <div className="frow">
           <div className="fld">
-            <label>To'langan summa</label>
-            <input className="inp num" inputMode="numeric" placeholder="0" value={paid} onChange={(e) => setPaid(e.target.value.replace(/\D/g, ''))} />
+            <label htmlFor="oyx-paid">To'langan summa</label>
+            <input id="oyx-paid" className="inp num" inputMode="numeric" placeholder="0" value={paid} onChange={(e) => setPaid(e.target.value.replace(/\D/g, ''))} />
           </div>
           {debt > 0 && (
             <div className="fld">
-              <label>Qaytarish muddati</label>
-              <DateInput value={dueDate} onChange={setDueDate} />
+              <label htmlFor="oyx-due">Qaytarish muddati</label>
+              <DateInput id="oyx-due" value={dueDate} onChange={setDueDate} />
             </div>
           )}
         </div>
@@ -1682,16 +1795,16 @@ function EditYxSheet({ yx, toast, onClose, onSaved }) {
         </div>
       </div>
       <div className="fld">
-        <label>To'langan summa</label>
-        <input className="inp num" inputMode="numeric" value={paid} onChange={(e) => setPaid(e.target.value.replace(/\D/g, ''))} />
+        <label htmlFor="edit-paid">To'langan summa</label>
+        <input id="edit-paid" className="inp num" inputMode="numeric" value={paid} onChange={(e) => setPaid(e.target.value.replace(/\D/g, ''))} />
       </div>
       <div className="fld">
-        <label>Qaytarish muddati</label>
-        <DateInput value={due} onChange={setDue} />
+        <label htmlFor="edit-due">Qaytarish muddati</label>
+        <DateInput id="edit-due" value={due} onChange={setDue} />
       </div>
       <div className="fld">
-        <label>Izoh</label>
-        <textarea className="inp" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+        <label htmlFor="edit-note">Izoh</label>
+        <textarea id="edit-note" className="inp" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
       </div>
       <button type="button" className="btn primary block" disabled={saving} onClick={submit}>
         <Icon name="i-check" /> {saving ? 'Saqlanmoqda…' : 'Saqlash'}

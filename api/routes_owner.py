@@ -110,11 +110,19 @@ class ProductIn(BaseModel):
 def product_create(payload: ProductIn, access: Access = Depends(require_owner), db: Session = Depends(get_db)):
     if not payload.name:
         raise HTTPException(400, "Nom kiriting")
+    if payload.base_price is not None and payload.base_price <= 0:
+        raise HTTPException(400, "Asosiy narx 0 dan katta bo'lishi kerak")
+    if payload.optom_price is not None and payload.optom_price <= 0:
+        raise HTTPException(400, "Optom narx 0 dan katta bo'lishi kerak")
+    eff_base = payload.base_price or 0
+    eff_optom = payload.optom_price if payload.optom_price is not None else eff_base
+    if eff_base > 0 and eff_optom > eff_base:
+        raise HTTPException(400, "Optom narx asosiy narxdan katta bo'lmasligi kerak")
     img, gallery = resolve_images(payload.image or payload.image_url, payload.image_urls)
     p = m.Product(
         name=payload.name, weight=payload.weight or "1 kg", weight_kg=payload.weight_kg or 1,
-        description=payload.description or "", base_price=payload.base_price or 0,
-        optom_price=payload.optom_price or payload.base_price or 0,
+        description=payload.description or "", base_price=eff_base,
+        optom_price=eff_optom,
         stock=payload.stock or 0, min_stock=payload.min_stock if payload.min_stock is not None else 100,
         image=img, image_urls=dump_image_list(gallery),
         is_active=payload.is_active if payload.is_active is not None else True,
@@ -130,6 +138,15 @@ def product_patch(pid: int, payload: ProductIn, access: Access = Depends(require
     p = db.get(m.Product, pid)
     if not p:
         raise HTTPException(404, "Mahsulot topilmadi")
+    if payload.base_price is not None and payload.base_price <= 0:
+        raise HTTPException(400, "Asosiy narx 0 dan katta bo'lishi kerak")
+    if payload.optom_price is not None and payload.optom_price <= 0:
+        raise HTTPException(400, "Optom narx 0 dan katta bo'lishi kerak")
+    if payload.base_price is not None or payload.optom_price is not None:
+        new_base = payload.base_price if payload.base_price is not None else p.base_price
+        new_optom = payload.optom_price if payload.optom_price is not None else p.optom_price
+        if new_base > 0 and new_optom > new_base:
+            raise HTTPException(400, "Optom narx asosiy narxdan katta bo'lmasligi kerak")
     for field in ("name", "weight", "weight_kg", "description", "base_price", "optom_price",
                   "stock", "min_stock", "is_active"):
         val = getattr(payload, field)

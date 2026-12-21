@@ -144,6 +144,9 @@ def _ensure_owner(db: Session, ident: Identity) -> tuple[m.AppUser, m.Staff]:
         db.flush()
         user.staff_id = staff.id
         changed = True
+    elif staff.role == "Egasi" and ident.full_name and staff.name != ident.full_name:
+        staff.name = ident.full_name
+        changed = True
     if changed:
         db.commit()
     return user, staff
