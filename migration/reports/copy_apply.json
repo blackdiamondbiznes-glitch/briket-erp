@@ -1,0 +1,54 @@
+{
+ "mode": "apply",
+ "inserted": {
+  "stores": 4,
+  "yuk_xatlari": 4,
+  "yuk_xati_items": 5,
+  "payments": 3
+ },
+ "skipped": {
+  "waybill_items_no_parent": 1
+ },
+ "not_migrated": {
+  "payments": 1
+ },
+ "issues": {
+  "no_waybill_number": [
+   {
+    "erp_id": 4,
+    "code": "XX-NONUM"
+   }
+  ],
+  "number_conflict": [],
+  "no_date": [],
+  "debt_mismatch": [],
+  "store_missing_for_waybill": [],
+  "qty_not_integer": [],
+  "product_not_linked": 4,
+  "payment_non_positive": [
+   {
+    "erp_id": 4,
+    "amount": -5000
+   },
+   {
+    "erp_id": 6,
+    "amount": 0
+   }
+  ],
+  "payment_no_store": [
+   {
+    "erp_id": 5,
+    "customer_id": null
+   }
+  ],
+  "method_defaulted": 3,
+  "duplicate_phone_groups": [
+   [
+    1,
+    3
+   ]
+  ]
+ },
+ "blocked": false,
+ "rolled_back": false
+}

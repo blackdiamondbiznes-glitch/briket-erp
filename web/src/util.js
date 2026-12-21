@@ -1,0 +1,158 @@
+// Formatlash va yordamchi funksiyalar
+
+export const fmt = (n) => {
+  const v = Math.round(Number(n) || 0)
+  return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
+}
+
+export const som = (n) => fmt(n) + " so'm"
+
+export const mln = (n) => {
+  const v = (Number(n) || 0) / 1e6
+  const s = v.toFixed(1).replace('.', ',')
+  return s.replace(',0', '')
+}
+
+const MONTHS = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr']
+const WEEKDAYS = ['yakshanba', 'dushanba', 'seshanba', 'chorshanba', 'payshanba', 'juma', 'shanba']
+
+export function todayWord(d = new Date()) {
+  return `${d.getDate()}-${MONTHS[d.getMonth()]}, ${WEEKDAYS[d.getDay()]}`
+}
+
+export function dmy(iso) {
+  if (!iso) return '—'
+  const [y, m, d] = iso.split('-')
+  return `${d}.${m}.${y}`
+}
+
+export function dm(iso) {
+  if (!iso) return ''
+  const [, m, d] = iso.split('-')
+  return `${d}.${m}`
+}
+
+// Vaqt zonasi: Asia/Tashkent (UTC+05:00), brauzer zonasidan qat'i nazar. Format: dd.mm.yyyy · HH:MM
+const TASHKENT_DT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', hour12: false,
+})
+export function fmtDateTime(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (isNaN(d)) return ''
+  const parts = Object.fromEntries(TASHKENT_DT.formatToParts(d).map((x) => [x.type, x.value]))
+  return `${parts.day}.${parts.month}.${parts.year} · ${parts.hour}:${parts.minute}`
+}
+
+export function todayInput() {
+  const d = new Date()
+  const p = (x) => String(x).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+export const ORDER_STATUS = {
+  yangi: { label: 'Yangi', cls: 'blue' },
+  qabul_qilindi: { label: 'Qabul qilindi', cls: 'amber' },
+  yetkazilmoqda: { label: 'Yetkazilmoqda', cls: 'violet' },
+  yetkazildi: { label: 'Yetkazildi', cls: 'green' },
+  bekor: { label: 'Bekor qilindi', cls: 'red' },
+}
+
+export const orderStatus = (s) => ORDER_STATUS[s] || { label: s, cls: 'gray' }
+
+export const BATCH_STATUS = {
+  tayyorlashda: { label: 'Tayyorlashda', cls: 'blue' },
+  qadoqlashda: { label: 'Qadoqlashda', cls: 'amber' },
+  tayyor: { label: 'Tayyor', cls: 'green' },
+}
+
+export const batchStatus = (s) => BATCH_STATUS[s] || { label: s, cls: 'gray' }
+
+// Qarz muddati: kunlar bo'yicha odam tilidagi izoh
+export function daysWord(dl) {
+  if (dl === null || dl === undefined) return { text: 'Muddat belgilanmagan', cls: 'gray' }
+  if (dl < 0) {
+    const n = Math.abs(dl)
+    return { text: `${n} kun o'tdi`, cls: 'red' }
+  }
+  if (dl === 0) return { text: 'Bugun oxirgi kun', cls: 'amber' }
+  if (dl <= 3) return { text: `${dl} kun qoldi`, cls: 'amber' }
+  return { text: `${dl} kun qoldi`, cls: 'green' }
+}
+
+export async function copyText(t) {
+  try {
+    await navigator.clipboard.writeText(t)
+    return true
+  } catch (e) {
+    /* fallback */
+  }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = t
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(ta)
+    return ok
+  } catch (e) {
+    return false
+  }
+}
+
+export async function shareText(t, title) {
+  if (navigator.share) {
+    try {
+      await navigator.share({ text: t, title: title || 'Black Diamond' })
+      return 'shared'
+    } catch (e) {
+      if (e && e.name === 'AbortError') return 'aborted'
+    }
+  }
+  const ok = await copyText(t)
+  return ok ? 'copied' : 'failed'
+}
+
+export const normPhone = (s) => String(s || '').replace(/\D/g, '')
+
+export function initials(name) {
+  return String(name || '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join('')
+}
+
+export function loadLS(key, fallback) {
+  try {
+    const v = localStorage.getItem(key)
+    return v === null ? fallback : JSON.parse(v)
+  } catch (e) {
+    return fallback
+  }
+}
+
+export function saveLS(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch (e) {
+    /* ignore */
+  }
+}
+
+// Savat: { productId: qty }
+export function cartCount(cart) {
+  return Object.values(cart || {}).reduce((a, b) => a + (Number(b) || 0), 0)
+}
+
+// Marshrutlash (History API)
+export function navigate(to) {
+  if (window.location.pathname === to) return
+  window.history.pushState({}, '', to)
+  window.dispatchEvent(new PopStateEvent('popstate'))
+  window.scrollTo(0, 0)
+}

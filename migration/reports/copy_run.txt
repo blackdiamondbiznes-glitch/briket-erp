@@ -1,0 +1,6 @@
+== migration copy run (bd_copy, PostgreSQL 19.0 beta, synthetic ERP fixture bd_erp_src)
+-- dry-run: dry-run {'stores': 4, 'yuk_xatlari': 4, 'yuk_xati_items': 5, 'payments': 3} rolled_back= True blocked= False
+-- apply:   apply {'stores': 4, 'yuk_xatlari': 4, 'yuk_xati_items': 5, 'payments': 3} rolled_back= False blocked= False
+-- rerun:   apply {'stores': 0, 'yuk_xatlari': 0, 'yuk_xati_items': 0, 'payments': 0} rolled_back= False blocked= False
+-- not migrated (payments, ERP order/partner payments): {'payments': 1}
+-- counts after rerun: stores 4, yuk_xatlari 4, yuk_xati_items 5, payments 3 (applied=false), legacy_map 16

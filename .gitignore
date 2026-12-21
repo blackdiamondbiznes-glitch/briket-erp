@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Secrets / env
+.env
+.env.*
+
+# Node
+web/node_modules/
+web/dist/
+
+# System
+.DS_Store
