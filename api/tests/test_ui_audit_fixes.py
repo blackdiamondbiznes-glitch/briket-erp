@@ -1,11 +1,12 @@
 """UI/UX audit (21.12.2026) P0/P2 backend tuzatishlari testlari."""
 from conftest import OWNER, OWNER_ID, approve_worker, hdr
+from customer_helpers import verified_customer
 
 
 def test_create_order_rejects_exceeding_stock(client, demo):
     prods = client.get("/api/catalog").json()["products"]
     p = prods[0]
-    r = client.post("/api/orders", json={
+    r = client.post("/api/orders", headers=verified_customer(client)[1], json={
         "phone": "+998901112233", "address": "Toshkent", "note": "", "customer_name": "Mijoz",
         "items": [{"product_id": p["id"], "qty": p["stock"] + 1}],
     })
@@ -39,7 +40,7 @@ def test_owner_staff_name_syncs_on_login(client, demo):
 
 def test_notifications_returns_exact_new_orders_count(client, demo):
     for i in range(3):
-        r = client.post("/api/orders", json={
+        r = client.post("/api/orders", headers=verified_customer(client)[1], json={
             "phone": f"+99890111220{i}", "address": "Toshkent", "note": "", "customer_name": f"M{i}",
             "items": [{"product_id": 1, "qty": 1}],
         })
@@ -65,7 +66,7 @@ def test_ulush_ledger_dates_include_year(client, demo):
 def test_owner_order_to_yukxati_can_assign_staff_id(client, demo):
     w_hdr = approve_worker(client, 700099, "Sotuvchi X")
     w_sid = client.get("/api/me", headers=w_hdr).json()["staff"]["id"]
-    oid = client.post("/api/orders", json={
+    oid = client.post("/api/orders", headers=verified_customer(client)[1], json={
         "phone": "+998901234567", "address": "Samarqand", "note": "", "customer_name": "Ali",
         "items": [{"product_id": 1, "qty": 2}],
     }).json()["id"]

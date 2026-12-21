@@ -152,7 +152,24 @@ def product_dict(p: m.Product) -> dict:
     }
 
 
-def order_dict(o: m.Order) -> dict:
+def order_dict(o: m.Order, customer: m.Customer | None = None, admin: bool = False) -> dict:
+    d = _order_dict(o)
+    if admin:
+        d["customer_telegram_id"] = o.customer_telegram_id
+        d["customer_is_blocked"] = bool(customer.is_blocked) if customer else False
+        d["customer_verified"] = customer is not None
+    return d
+
+
+def orders_admin_list(db: Session, orders: list[m.Order]) -> list[dict]:
+    ids = {o.customer_telegram_id for o in orders if o.customer_telegram_id}
+    custs = {}
+    if ids:
+        custs = {c.telegram_id: c for c in db.scalars(select(m.Customer).where(m.Customer.telegram_id.in_(ids))).all()}
+    return [order_dict(o, custs.get(o.customer_telegram_id), admin=True) for o in orders]
+
+
+def _order_dict(o: m.Order) -> dict:
     return {
         "id": o.id, "code": o.code, "customer_name": o.customer_name, "phone": o.phone,
         "address": o.address, "note": o.note, "total": o.total, "status": o.status,
@@ -675,7 +692,8 @@ def clean_map_url(map_url: str = "", lat=None, lon=None) -> str:
 
 def create_order(db: Session, *, phone: str, address: str, note: str, customer_name: str,
                  items: list, map_url: str = "", lat: float | None = None,
-                 lon: float | None = None) -> tuple[m.Order, str]:
+                 lon: float | None = None,
+                 customer_telegram_id: int | None = None) -> tuple[m.Order, str]:
     phone = (phone or "").strip()
     address = (address or "").strip()
     if len(norm_phone(phone)) < 9:
@@ -709,7 +727,8 @@ def create_order(db: Session, *, phone: str, address: str, note: str, customer_n
     order = m.Order(code=code, customer_name=(customer_name or "").strip() or "Mijoz",
                     phone=phone, address=address, note=(note or "").strip(), status="yangi",
                     total=total, created_at=utc_now(), access_token_hash=hash_token(token),
-                    map_url=clean_map_url(map_url, lat, lon), lat=lat, lon=lon)
+                    map_url=clean_map_url(map_url, lat, lon), lat=lat, lon=lon,
+                    customer_telegram_id=customer_telegram_id)
     db.add(order)
     db.flush()
     for prod, qty, price, lt in rows:

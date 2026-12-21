@@ -68,6 +68,29 @@ def staff_bot_token() -> str:
     return _env("TELEGRAM_BOT_TOKEN_STAFF")
 
 
+def customer_bot_token() -> str:
+    """@briket_mijoz_bot tokeni — /mijoz initData va requestContact imzosini tekshirish,
+    mijoz boti webhookiga javob yuborish uchun."""
+    return _env("TELEGRAM_BOT_TOKEN")
+
+
+def customer_bot_tokens() -> list[str]:
+    """Mijoz ilovasi uchun tekshiriladigan tokenlar: avval mijoz boti, keyin xodim boti."""
+    out: list[str] = []
+    for t in (customer_bot_token(), staff_bot_token()):
+        if t and t not in out:
+            out.append(t)
+    return out
+
+
+def customer_bot_username() -> str:
+    return _env("TELEGRAM_CUSTOMER_BOT_USERNAME", "briket_mijoz_bot").lstrip("@") or "briket_mijoz_bot"
+
+
+def mijoz_webhook_secret() -> str:
+    return _env("TELEGRAM_MIJOZ_WEBHOOK_SECRET")
+
+
 def staff_chat_id() -> str:
     return _env("TELEGRAM_STAFF_CHAT_ID")
 

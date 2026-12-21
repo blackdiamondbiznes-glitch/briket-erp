@@ -1,10 +1,13 @@
 """Mijoz buyurtmasi: token bilan bog'lash, bekor qilish, «Mijozdan buyurtma» bildirishnomasi,
 bitta buyurtma = bitta yuk xati."""
 from conftest import OWNER, SENT, approve_worker, hdr
+from customer_helpers import verified_customer
 
 
-def _order(client, phone="+998901112233", qty=2, pid=1):
-    return client.post("/api/orders", json={
+def _order(client, phone="+998901112233", qty=2, pid=1, headers=None):
+    if headers is None:
+        _, headers = verified_customer(client, phone=phone)
+    return client.post("/api/orders", headers=headers, json={
         "phone": phone, "address": "Toshkent, test 1", "note": "", "customer_name": "Test mijoz",
         "items": [{"product_id": pid, "qty": qty}],
     })
@@ -25,8 +28,11 @@ def test_order_creates_token_notice_and_staff_message(client, demo, monkeypatch)
     assert mine and mine[0]["status"] == "new" and "№ 1025" in mine[0]["title"]
 
 
-def test_short_phone_rejected(client, demo):
-    assert _order(client, phone="123").status_code == 400
+def test_short_phone_in_body_ignored_verified_phone_used(client, demo):
+    """Telefon endi so'rov tanasidan olinmaydi — bazadagi tasdiqlangan raqam yoziladi."""
+    _, h = verified_customer(client, phone="998901112233")
+    r = _order(client, phone="123", headers=h)
+    assert r.status_code == 200 and r.json()["phone"] == "+998901112233"
 
 
 def test_my_orders_bound_to_token_not_phone(client, demo):

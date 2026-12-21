@@ -1,12 +1,14 @@
 """Mijozlar katalogi (matnlar + chegirma qoidasi), buyurtma xaritasi va do'kon qo'shish/tahrirlash testlari."""
 from conftest import OWNER, SENT, approve_worker
+from customer_helpers import verified_customer
 
 
 def _order(client, **kw):
     payload = {"phone": "+998901112233", "address": "Toshkent, Chilonzor 1", "note": "", "customer_name": "Mijoz",
                "items": [{"product_id": 1, "qty": 2}]}
     payload.update(kw)
-    return client.post("/api/orders", json=payload)
+    _, h = verified_customer(client)
+    return client.post("/api/orders", headers=h, json=payload)
 
 
 # ------------------------------------------------------------------ katalog matnlari va narx qoidasi

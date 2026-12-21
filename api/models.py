@@ -7,6 +7,8 @@ from datetime import date as Day
 from datetime import datetime
 
 from sqlalchemy import (
+    false,
+    func,
     BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -97,11 +99,30 @@ class Order(Base):
     status: Mapped[str] = mapped_column(String(30), default="yangi")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     access_token_hash: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
+    # Buyurtma bergan tasdiqlangan Telegram mijozi (customers.telegram_id)
+    customer_telegram_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
     # Mijoz xaritada belgilagan joylashuv (OpenStreetMap havolasi + koordinatalar)
     map_url: Mapped[str] = mapped_column(String(500), default="", server_default="")
     lat: Mapped[float | None] = mapped_column(Float, nullable=True)
     lon: Mapped[float | None] = mapped_column(Float, nullable=True)
     items: Mapped[list["OrderItem"]] = relationship(back_populates="order", cascade="all, delete-orphan")
+
+
+class Customer(Base):
+    """Telegram raqamini tasdiqlagan mijoz (/mijoz katalogi). Telefon — Telegram yuborgan haqiqiy raqam."""
+    __tablename__ = "customers"
+    telegram_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    phone: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    full_name: Mapped[str] = mapped_column(String(160), default="", server_default="")
+    username: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    is_blocked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    blocked_reason: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    blocked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    verified_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utc_now,
+                                                  server_default=func.current_timestamp())
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, server_default=func.current_timestamp())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now,
+                                                 server_default=func.current_timestamp())
 
 
 class OrderItem(Base):

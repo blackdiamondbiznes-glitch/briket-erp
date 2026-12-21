@@ -17,9 +17,10 @@ from auth import Access, require_owner
 from config import tashkent_today
 from database import get_db
 from product_images import dump_image_list, parse_image_list, product_gallery, resolve_images
+from customers import customer_dict
 from services import (CATALOG_TEXT_DEFAULTS, DISCOUNT_DEFAULTS, access_request_dict, approve_request,
                       owner_overview, order_dict, product_dict, reject_request, reminders_payload, revoke_user,
-                      staff_dict, staff_names, store_ledger, ulush_payload, ulush_withdraw, user_dict,
+                      orders_admin_list, staff_dict, staff_names, store_ledger, ulush_payload, ulush_withdraw, user_dict,
                       user_names, yx_money, yx_dict, threshold, get_setting, set_setting)
 
 router = APIRouter(prefix="/api")
@@ -91,7 +92,70 @@ def list_orders(status: str | None = None, access: Access = Depends(require_owne
     q = select(m.Order).order_by(m.Order.created_at.desc(), m.Order.id.desc())
     if status:
         q = q.where(m.Order.status.in_(status.split(",")))
-    return {"orders": [order_dict(o) for o in db.scalars(q).all()]}
+    return {"orders": orders_admin_list(db, db.scalars(q).all())}
+
+
+# ------------------------------------------------------------------ mijozlar (Telegram raqami tasdiqlangan) va bloklash
+class CustomerBlockIn(BaseModel):
+    reason: str = Field(default="", max_length=300)
+
+
+def _customer_or_404(db: Session, telegram_id: int) -> m.Customer:
+    c = db.get(m.Customer, telegram_id)
+    if not c:
+        raise HTTPException(404, "Mijoz topilmadi")
+    return c
+
+
+@router.get("/admin/customers")
+def admin_customers(q: str | None = None, blocked: bool | None = None,
+                    access: Access = Depends(require_owner), db: Session = Depends(get_db)):
+    counts = dict(db.execute(select(m.Order.customer_telegram_id, func.count())
+                             .where(m.Order.customer_telegram_id.is_not(None))
+                             .group_by(m.Order.customer_telegram_id)).all())
+    rows = db.scalars(select(m.Customer).order_by(m.Customer.verified_at.desc())).all()
+    out = [customer_dict(c, int(counts.get(c.telegram_id, 0))) for c in rows]
+    if blocked is not None:
+        out = [c for c in out if c["is_blocked"] == blocked]
+    if q:
+        needle = q.strip().lower().lstrip("@")
+        digits = "".join(ch for ch in needle if ch.isdigit())
+        out = [c for c in out if needle in (c["full_name"] or "").lower()
+               or needle in (c["username"] or "").lower()
+               or (digits and (digits in "".join(ch for ch in c["phone"] if ch.isdigit())
+                               or digits in str(c["telegram_id"])))]
+    return {"customers": out, "total": len(out), "blocked_count": sum(1 for c in rows if c.is_blocked)}
+
+
+@router.post("/admin/customers/{telegram_id}/block")
+def admin_customer_block(telegram_id: int, payload: CustomerBlockIn | None = Body(default=None),
+                         access: Access = Depends(require_owner), db: Session = Depends(get_db)):
+    from config import utc_now
+    c = _customer_or_404(db, telegram_id)
+    c.is_blocked = True
+    c.blocked_reason = ((payload.reason if payload else "") or "").strip()
+    c.blocked_at = utc_now()
+    c.updated_at = utc_now()
+    db.commit()
+    return customer_dict(c, _orders_count(db, telegram_id))
+
+
+@router.post("/admin/customers/{telegram_id}/unblock")
+def admin_customer_unblock(telegram_id: int, access: Access = Depends(require_owner),
+                           db: Session = Depends(get_db)):
+    from config import utc_now
+    c = _customer_or_404(db, telegram_id)
+    c.is_blocked = False
+    c.blocked_reason = ""
+    c.blocked_at = None
+    c.updated_at = utc_now()
+    db.commit()
+    return customer_dict(c, _orders_count(db, telegram_id))
+
+
+def _orders_count(db: Session, telegram_id: int) -> int:
+    return int(db.scalar(select(func.count()).select_from(m.Order)
+                         .where(m.Order.customer_telegram_id == telegram_id)) or 0)
 
 
 # ------------------------------------------------------------------ mahsulot va umumiy narx (faqat admin)

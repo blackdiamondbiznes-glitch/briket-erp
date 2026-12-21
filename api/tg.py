@@ -80,3 +80,14 @@ def access_request_message(req_id: int, full_name: str, username: str, telegram_
     text += ("\n\nTugmalar uchun PUBLIC_BASE_URL (https) sozlanmagan. "
              "Tasdiqlashni /yuk ilovasidagi «Egasi kabineti» orqali bajaring.")
     return text, None
+
+
+def send_customer_message(chat_id, text: str, reply_markup: dict | None = None) -> bool:
+    """@briket_mijoz_bot (TELEGRAM_BOT_TOKEN) nomidan xabar. Token yo'q bo'lsa jim o'tkaziladi."""
+    token = config.customer_bot_token()
+    if not token or not chat_id:
+        return False
+    payload: dict = {"chat_id": chat_id, "text": text}
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
+    return _post(token, "sendMessage", payload)

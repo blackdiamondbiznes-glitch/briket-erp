@@ -70,6 +70,24 @@ function MijozInner() {
   const [checkout, setCheckout] = useState(false)
   const [success, setSuccess] = useState(null)
   const [phone, setPhone] = useState(() => loadLS('bd_phone', ''))
+  // Telegram holati: { in_telegram, verified, phone, full_name, is_blocked, customer_bot_username }
+  const [me, setMe] = useState(null)
+
+  const refreshMe = useCallback(async () => {
+    try {
+      const r = await api.get('/api/mijoz/me')
+      setMe(r)
+      return r
+    } catch (e) {
+      const r = { in_telegram: false, verified: false, customer_bot_username: 'briket_mijoz_bot' }
+      setMe(r)
+      return r
+    }
+  }, [])
+
+  useEffect(() => {
+    refreshMe()
+  }, [refreshMe])
 
   useEffect(() => {
     window.scrollTo(0, 0)
@@ -307,6 +325,8 @@ function MijozInner() {
 
         {checkout && (
           <CheckoutSheet
+            me={me}
+            refreshMe={refreshMe}
             items={cartItems}
             total={total}
             cfg={cfg}
@@ -469,8 +489,34 @@ function orderTokenFor(id) {
   return x ? x.token : ''
 }
 
-function CheckoutSheet({ items, total, cfg, bulk, onClose, onSuccess, toast }) {
-  const [name, setName] = useState(() => loadLS('bd_name', ''))
+function fmtPhone(p) {
+  const d = String(p || '').replace(/\D/g, '')
+  if (d.length === 12 && d.startsWith('998')) {
+    return `+998 ${d.slice(3, 5)} ${d.slice(5, 8)} ${d.slice(8, 10)} ${d.slice(10, 12)}`
+  }
+  return d ? '+' + d : ''
+}
+
+function botLink(me) {
+  return 'https://t.me/' + ((me && me.customer_bot_username) || 'briket_mijoz_bot')
+}
+
+function openBot(me) {
+  const tg = window.Telegram && window.Telegram.WebApp
+  const url = botLink(me)
+  try {
+    if (tg && typeof tg.openTelegramLink === 'function' && tg.initData) {
+      tg.openTelegramLink(url)
+      return
+    }
+  } catch (e) {
+    /* fallback */
+  }
+  window.open(url, '_blank', 'noopener')
+}
+
+function CheckoutSheet({ me, refreshMe, items, total, cfg, bulk, onClose, onSuccess, toast }) {
+  const [name, setName] = useState(() => loadLS('bd_name', '') || (me && me.full_name) || '')
   const [phone, setPhoneVal] = useState(() => loadLS('bd_phone', ''))
   const [address, setAddress] = useState(() => loadLS('bd_address', ''))
   const [note, setNote] = useState('')
@@ -478,10 +524,66 @@ function CheckoutSheet({ items, total, cfg, bulk, onClose, onSuccess, toast }) {
   const [picked, setPicked] = useState(null)
   const [picker, setPicker] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [verifying, setVerifying] = useState(false)
+  const [verifyMsg, setVerifyMsg] = useState('')
   const count = items.reduce((a, it) => a + it.qty, 0)
+  const verified = !!(me && me.in_telegram && me.verified && !me.is_blocked)
+
+  useEffect(() => {
+    if (me && me.full_name) setName((prev) => prev || me.full_name)
+  }, [me])
+
+  // Tasdiqlash bot chatida bo'lgan bo'lsa (eski Telegram mijozlari javob qaytarmaydi) — holatni qayta so'raymiz
+  const pollMe = async (tries = 6) => {
+    for (let i = 0; i < tries; i++) {
+      await new Promise((res) => setTimeout(res, 1500))
+      const r = await refreshMe()
+      if (r && r.verified) return true
+    }
+    return false
+  }
+
+  const verifyPhone = () => {
+    const tg = window.Telegram && window.Telegram.WebApp
+    setVerifyMsg('')
+    if (!tg || typeof tg.requestContact !== 'function') {
+      setVerifyMsg("Telegram ilovangiz bu funksiyani qo'llab-quvvatlamaydi. Botga o'tib, «📱 Raqamni tasdiqlash» tugmasini bosing.")
+      return
+    }
+    setVerifying(true)
+    try {
+      tg.requestContact(async (sent, event) => {
+        try {
+          const status = event && event.status
+          if (!sent || status === 'cancelled') {
+            setVerifyMsg("Raqam ulashilmadi. Buyurtma berish uchun raqamni tasdiqlash kerak.")
+            return
+          }
+          if (event && event.response) {
+            const r = await api.post('/api/mijoz/verify-contact', { response: event.response })
+            await refreshMe()
+            if (r && r.verified) {
+              toast('Raqamingiz tasdiqlandi')
+              return
+            }
+          }
+          const ok = await pollMe()
+          if (ok) toast('Raqamingiz tasdiqlandi')
+          else setVerifyMsg("Tasdiqlash hali ko'rinmadi. Bot chatida «📱 Raqamni tasdiqlash» tugmasini bosgan bo'lsangiz, biroz kutib «Tekshirish»ni bosing.")
+        } catch (e) {
+          setVerifyMsg(errText(e))
+        } finally {
+          setVerifying(false)
+        }
+      })
+    } catch (e) {
+      setVerifying(false)
+      setVerifyMsg("Raqamni so'rab bo'lmadi. Bot orqali tasdiqlang.")
+    }
+  }
 
   const submit = async () => {
-    if (normPhone(phone).length < 9) return toast("Telefon raqamini to'g'ri kiriting")
+    if (!verified) return
     if (!address.trim()) return toast('Yetkazib berish manzilini kiriting')
     if (!items.length) return toast("Savat bo'sh")
     setBusy(true)
@@ -502,7 +604,7 @@ function CheckoutSheet({ items, total, cfg, bulk, onClose, onSuccess, toast }) {
       else if (picked) payload.map_url = osmLink(picked.lat, picked.lon)
       const order = await api.post('/api/orders', payload)
       rememberOrder(order)
-      onSuccess(order, { name, phone, address })
+      onSuccess(order, { name, phone: (me && me.phone) || phone, address })
     } catch (e) {
       toast(errText(e))
     } finally {
@@ -525,13 +627,59 @@ function CheckoutSheet({ items, total, cfg, bulk, onClose, onSuccess, toast }) {
         )}
       </div>
 
+      {!me && <Loading text="Tekshirilmoqda…" />}
+
+      {me && !me.in_telegram && (
+        <div className="verifycard" data-case="outside">
+          <div className="stateico" style={{ background: 'var(--blue-soft)', color: '#2456B8' }}><Icon name="i-msg" /></div>
+          <b>Buyurtma berish uchun Telegram bot orqali kiring</b>
+          <small>Katalogni hamma ko'ra oladi. Buyurtma esa faqat Telegram'da ochilgan katalogdan, raqami tasdiqlangan mijozlardan qabul qilinadi.</small>
+          <button type="button" className="btn primary block" onClick={() => openBot(me)}>
+            <Icon name="i-msg" /> Telegram botda ochish
+          </button>
+        </div>
+      )}
+
+      {me && me.in_telegram && me.is_blocked && (
+        <div className="note err" data-case="blocked">
+          <Icon name="i-alert" />
+          <span>Sizning hisobingiz buyurtma berish uchun cheklangan.{me.blocked_reason ? ` Sabab: ${me.blocked_reason}` : ''}</span>
+        </div>
+      )}
+
+      {me && me.in_telegram && !me.is_blocked && !me.verified && (
+        <div className="verifycard" data-case="unverified">
+          <div className="stateico" style={{ background: 'var(--amber-soft)', color: '#8A5E0B' }}><Icon name="i-phone" /></div>
+          <b>Soxta buyurtmalarni oldini olish uchun Telegram raqamingizni 1 marta tasdiqlang</b>
+          <small>Telegram sizning haqiqiy raqamingizni yuboradi — qo'lda yozish shart emas. Keyingi safar qayta so'ralmaydi.</small>
+          <button type="button" className="btn primary block" disabled={verifying} onClick={verifyPhone}>
+            <Icon name="i-phone" /> {verifying ? 'Kutilmoqda…' : '📱 Raqamni tasdiqlash'}
+          </button>
+          {verifyMsg && (
+            <>
+              <div className="note warn" style={{ width: '100%' }}><Icon name="i-alert" /><span>{verifyMsg}</span></div>
+              <div className="btnrow" style={{ width: '100%' }}>
+                <button type="button" className="btn ghost sm" onClick={async () => { const r = await refreshMe(); if (!(r && r.verified)) toast('Hali tasdiqlanmagan') }}>Tekshirish</button>
+                <button type="button" className="btn ghost sm" onClick={() => openBot(me)}>Botni ochish</button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {verified && (
+      <>
       <div className="fld">
         <label>Ismingiz (ixtiyoriy)</label>
         <input className="inp" placeholder="Masalan: Dilnoza Rahimova" value={name} onChange={(e) => setName(e.target.value)} />
       </div>
       <div className="fld">
-        <label>Telefon raqam *</label>
-        <input className="inp" type="tel" inputMode="tel" placeholder="+998 90 123 45 67" value={phone} onChange={(e) => setPhoneVal(e.target.value)} />
+        <label>Telefon raqam</label>
+        <div className="verifiedphone" data-case="verified">
+          <Icon name="i-check" />
+          <b>{fmtPhone(me.phone)}</b>
+          <span>· Tasdiqlangan</span>
+        </div>
       </div>
       <div className="fld">
         <label>Yetkazib berish manzili *</label>
@@ -588,6 +736,8 @@ function CheckoutSheet({ items, total, cfg, bulk, onClose, onSuccess, toast }) {
       <button type="button" className="btn primary block" disabled={busy} onClick={submit}>
         <Icon name="i-send" /> {busy ? 'Yuborilmoqda…' : `Buyurtmani yuborish · ${som(total)}`}
       </button>
+      </>
+      )}
 
     </Sheet>
   )
@@ -623,11 +773,6 @@ function OrdersTab({ toast, onReorder, onGoCatalog }) {
 
   const fetchOrders = useCallback(async () => {
     const tokens = loadLS(ORDER_TOKENS_KEY, []).map((x) => x.token)
-    if (!tokens.length) {
-      setOrders([])
-      setState({ loading: false, error: null })
-      return
-    }
     setState({ loading: true, error: null })
     try {
       const r = await api.post('/api/orders/my', { tokens })

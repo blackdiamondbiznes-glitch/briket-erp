@@ -948,6 +948,115 @@ function NewProductSheet({ toast, onClose, onCreated }) {
   )
 }
 
+
+/* Tasdiqlangan Telegram mijozlari: qidiruv + 1 bosishda bloklash / blokdan chiqarish */
+function CustomersBlockPanel({ reloadOrders }) {
+  const toast = useToast()
+  const [confirm, confirmNode] = useConfirm()
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const [onlyBlocked, setOnlyBlocked] = useState(false)
+  const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(null)
+
+  const load = useCallback(async () => {
+    try {
+      setError(null)
+      const r = await api.get('/api/admin/customers')
+      setData(r)
+    } catch (e) {
+      setError(errText(e))
+    }
+  }, [])
+  useEffect(() => {
+    if (open) load()
+  }, [open, load])
+
+  const list = (data?.customers || []).filter((c) => {
+    if (onlyBlocked && !c.is_blocked) return false
+    const n = q.trim().toLowerCase().replace('@', '')
+    if (!n) return true
+    const digits = n.replace(/\D/g, '')
+    return (c.full_name || '').toLowerCase().includes(n) || (c.username || '').toLowerCase().includes(n)
+      || (digits && ((c.phone || '').replace(/\D/g, '').includes(digits) || String(c.telegram_id).includes(digits)))
+  })
+
+  const toggle = async (c) => {
+    if (!c.is_blocked) {
+      const ok = await confirm({
+        title: 'Mijozni bloklash',
+        text: `${c.full_name || c.phone} bloklansinmi? Bloklangan mijoz katalogdan buyurtma bera olmaydi.`,
+        okLabel: 'Ha, bloklash', cancelLabel: "Yo'q", danger: true,
+      })
+      if (!ok) return
+    }
+    setBusy(c.telegram_id)
+    try {
+      await api.post(`/api/admin/customers/${c.telegram_id}/${c.is_blocked ? 'unblock' : 'block'}`, {})
+      toast(c.is_blocked ? 'Mijoz blokdan chiqarildi' : 'Mijoz bloklandi')
+      await load()
+      if (reloadOrders) reloadOrders()
+    } catch (e) {
+      toast(errText(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className="apnl" style={{ marginTop: 12 }}>
+      <h4 style={{ cursor: 'pointer' }} onClick={() => setOpen((v) => !v)}>
+        Mijozlar / Bloklash{data ? ` (${data.total}${data.blocked_count ? `, ${data.blocked_count} bloklangan` : ''})` : ''}
+        <button type="button" className="link">{open ? 'Yopish' : 'Ochish'}</button>
+      </h4>
+      {open && (
+        <>
+          <div className="btnrow" style={{ marginBottom: 8 }}>
+            <input className="inp" style={{ flex: 1, minWidth: 160 }} placeholder="Ism, username, telefon yoki Telegram ID" value={q} onChange={(e) => setQ(e.target.value)} />
+            <button type="button" className={'btn sm ' + (onlyBlocked ? 'dark' : 'ghost')} onClick={() => setOnlyBlocked((v) => !v)}>Faqat bloklanganlar</button>
+          </div>
+          {error ? <ErrorState text={error} onRetry={load} /> : !data ? <Loading /> : list.length === 0 ? (
+            <Empty icon="i-users" title="Mijozlar yo'q" text="Telegram raqamini tasdiqlagan mijozlar shu yerda ko'rinadi." />
+          ) : (
+            <div className="tblwrap">
+              <table className="tbl">
+                <thead>
+                  <tr><th>Mijoz</th><th>Telefon</th><th className="r">Buyurtmalar</th><th>Holat</th><th /></tr>
+                </thead>
+                <tbody>
+                  {list.map((c) => (
+                    <tr key={c.telegram_id}>
+                      <td>
+                        <b>{c.full_name || '—'}</b>
+                        <div className="muted">{c.username ? '@' + c.username + ' · ' : ''}ID {c.telegram_id}</div>
+                      </td>
+                      <td className="nowrap">{c.phone}</td>
+                      <td className="r">{c.orders_count}</td>
+                      <td>
+                        {c.is_blocked
+                          ? <span className="bg red" title={c.blocked_reason || ''}>Bloklangan</span>
+                          : <span className="bg green">Faol</span>}
+                        {c.is_blocked && c.blocked_reason && <div className="muted">{c.blocked_reason}</div>}
+                      </td>
+                      <td className="r">
+                        <button type="button" className={'btn xs ' + (c.is_blocked ? 'ghost' : 'danger')} disabled={busy === c.telegram_id} onClick={() => toggle(c)}>
+                          {c.is_blocked ? 'Blokdan chiqarish' : 'Bloklash'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+      {confirmNode}
+    </div>
+  )
+}
+
 /* =====================================================================
    SOTUV VA YUK XATLARI
    ===================================================================== */
@@ -981,6 +1090,30 @@ function SotuvSection({ sub, onSub }) {
   const [toYx, setToYx] = useState(null) // order
   const [nak, setNak] = useState(null) // yuk xati
   const [busyId, setBusyId] = useState(null)
+  const [custBusy, setCustBusy] = useState(null)
+
+  const toggleCustomerBlock = async (tgId, blocked, name) => {
+    if (!blocked) {
+      const ok = await confirm({
+        title: 'Mijozni bloklash',
+        text: `${name || 'Mijoz'} (Telegram ID ${tgId}) bloklansinmi? Bloklangan mijoz katalogdan buyurtma bera olmaydi.`,
+        okLabel: 'Ha, bloklash',
+        cancelLabel: "Yo'q",
+        danger: true,
+      })
+      if (!ok) return
+    }
+    setCustBusy(tgId)
+    try {
+      await api.post(`/api/admin/customers/${tgId}/${blocked ? 'unblock' : 'block'}`, {})
+      toast(blocked ? 'Mijoz blokdan chiqarildi' : 'Mijoz bloklandi')
+      orders.reload()
+    } catch (e) {
+      toast(errText(e))
+    } finally {
+      setCustBusy(null)
+    }
+  }
 
   const reloadAll = () => {
     orders.reload()
@@ -1079,6 +1212,20 @@ function SotuvSection({ sub, onSub }) {
                               </div>
                             )}
                             {o.note && <div className="muted">Izoh: {o.note}</div>}
+                            {o.customer_telegram_id && (
+                              <div className="custblock">
+                                <span className="bg green" title={`Telegram ID: ${o.customer_telegram_id}`}>✓ Telegram tasdiqlangan</span>
+                                {o.customer_is_blocked && <span className="bg red">Bloklangan</span>}
+                                <button
+                                  type="button"
+                                  className={'btn xs ' + (o.customer_is_blocked ? 'ghost' : 'danger')}
+                                  disabled={custBusy === o.customer_telegram_id}
+                                  onClick={() => toggleCustomerBlock(o.customer_telegram_id, o.customer_is_blocked, o.customer_name)}
+                                >
+                                  {o.customer_is_blocked ? 'Blokdan chiqarish' : 'Bloklash'}
+                                </button>
+                              </div>
+                            )}
                           </td>
                           <td className="muted">{o.items.map((i) => `${i.name} ${i.weight} ×${i.qty}`).join(', ')}</td>
                           <td className="r">{fmt(o.total)}</td>
@@ -1110,6 +1257,7 @@ function SotuvSection({ sub, onSub }) {
               </div>
             )}
           </div>
+          <CustomersBlockPanel reloadOrders={orders.reload} />
         </>
       )}
 

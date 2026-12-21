@@ -31,3 +31,27 @@ def _add_missing(engine, table: str, columns: dict[str, str]) -> list[str]:
 
 def ensure_order_columns(engine) -> list[str]:
     return _add_missing(engine, "orders", ORDER_COLUMNS)
+
+
+def ensure_customer_schema(engine) -> list[str]:
+    """customers jadvali (bo'lmasa yaratiladi) va orders.customer_telegram_id ustuni.
+
+    Idempotent: har startda xavfsiz ishlaydi (PostgreSQL/Neon va SQLite). Ma'lumot o'chirilmaydi.
+    Production'da AUTO_CREATE_SCHEMA o'chiq bo'lgani uchun yangi jadval shu yerda yaratiladi.
+    """
+    import models as m
+
+    done: list[str] = []
+    insp = inspect(engine)
+    if "customers" not in insp.get_table_names():
+        m.Customer.__table__.create(bind=engine, checkfirst=True)
+        done.append("customers")
+    done += [f"orders.{c}" for c in _add_missing(engine, "orders", {"customer_telegram_id": "BIGINT"})]
+    insp = inspect(engine)
+    if "orders" in insp.get_table_names():
+        idx = {i["name"] for i in insp.get_indexes("orders")}
+        if "ix_orders_customer_telegram_id" not in idx:
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS ix_orders_customer_telegram_id ON orders (customer_telegram_id)"))
+    return done

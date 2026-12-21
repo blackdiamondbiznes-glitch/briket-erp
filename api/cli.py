@@ -11,6 +11,7 @@ import config
 import models  # noqa: F401  — jadvallarni ro'yxatga oladi
 from database import Base, SessionLocal, engine
 from product_images import ensure_product_columns
+from schema_fix import ensure_customer_schema, ensure_order_columns
 from devtools import make_init_data
 from seed import seed_demo
 
@@ -28,6 +29,8 @@ def main(argv=None) -> int:
     if args.cmd == "init-db":
         Base.metadata.create_all(bind=engine)
         ensure_product_columns(engine)
+        ensure_order_columns(engine)
+        ensure_customer_schema(engine)
         print("Jadvallar tayyor (mavjud yozuvlarga tegilmadi).")
         return 0
     if args.cmd == "seed-demo":
@@ -36,6 +39,8 @@ def main(argv=None) -> int:
             return 2
         Base.metadata.create_all(bind=engine)
         ensure_product_columns(engine)
+        ensure_order_columns(engine)
+        ensure_customer_schema(engine)
         with SessionLocal() as db:
             done = seed_demo(db)
         print("Namunaviy ma'lumot yozildi." if done else "Baza bo'sh emas — o'tkazib yuborildi.")
