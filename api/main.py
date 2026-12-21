@@ -17,6 +17,7 @@ import config
 import models  # noqa: F401  — jadvallarni ro'yxatga oladi
 from database import Base, engine
 from product_images import ensure_product_columns
+from schema_fix import ensure_order_columns
 from routes_owner import router as owner_router
 from routes_public import router as public_router
 from routes_yuk import router as yuk_router
@@ -27,6 +28,7 @@ async def lifespan(app: FastAPI):
     if config.auto_create_schema():
         Base.metadata.create_all(bind=engine)
     ensure_product_columns(engine)  # mavjud bazaga image_urls ustunini xavfsiz qo'shadi
+    ensure_order_columns(engine)  # orders.map_url / lat / lon ustunlari
     yield
 
 

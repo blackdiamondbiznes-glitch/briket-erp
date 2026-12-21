@@ -17,6 +17,12 @@ export function NakladnoyBody({ yx, onCopy, onSend, onEdit, sendLabel = 'Yuboris
           </span>
         </div>
         <div className="srow"><span>Xaridor</span><b style={{ textAlign: 'right' }}>{yx.buyer}</b></div>
+        {yx.map_url && (
+          <div className="srow">
+            <span>Xarita</span>
+            <b><a href={yx.map_url} target="_blank" rel="noreferrer" style={{ color: 'var(--ember-d)' }}>Xaritada ochish</a></b>
+          </div>
+        )}
         <div className="srow"><span>Sana</span><b>{dmy(yx.date)}</b></div>
         <div className="srow"><span>To'lov turi</span><b>{yx.payment_type === 'karta' ? 'Karta' : 'Naqd'}</b></div>
         {yx.note && (

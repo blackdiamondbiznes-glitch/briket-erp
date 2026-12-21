@@ -18,13 +18,17 @@ def dm(d) -> str:
     return d.strftime("%d.%m") if isinstance(d, date) else str(d)
 
 
-def order_text(code, name, phone, address, items, total, note=""):
+def order_text(code, name, phone, address, items, total, note="", map_url=""):
     lines = [
         f"🛒 Mijozdan buyurtma — № {code}",
         "",
         f"👤 Mijoz: {name}",
         f"📞 Telefon: {phone}",
         f"📍 Manzil: {address}",
+    ]
+    if map_url:
+        lines.append(f"🗺 Xarita: {map_url}")
+    lines += [
         "",
         "📦 Mahsulotlar:",
     ]
@@ -36,7 +40,7 @@ def order_text(code, name, phone, address, items, total, note=""):
     return "\n".join(lines)
 
 
-def nakladnoy_text(number, yx_date, buyer, payment_type, items, total, paid, debt, due_date=None):
+def nakladnoy_text(number, yx_date, buyer, payment_type, items, total, paid, debt, due_date=None, map_url=""):
     rec = ""
     if debt > 0:
         rec = "QARZ"
@@ -45,6 +49,10 @@ def nakladnoy_text(number, yx_date, buyer, payment_type, items, total, paid, deb
         head,
         f"Sana: {dmy(yx_date)}",
         f"Xaridor: {buyer}",
+    ]
+    if map_url:
+        lines.append(f"Xarita: {map_url}")
+    lines += [
         f"To'lov turi: {payment_type.capitalize()}",
         "",
     ]

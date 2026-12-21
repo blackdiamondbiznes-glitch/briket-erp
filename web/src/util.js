@@ -179,3 +179,52 @@ export function spaLink(to) {
     },
   }
 }
+
+// ---------------- Telegram Mini App ----------------
+export function tgWebApp() {
+  try {
+    const w = typeof window !== 'undefined' && window.Telegram && window.Telegram.WebApp
+    return w || null
+  } catch (e) {
+    return null
+  }
+}
+
+// Haqiqatan Telegram ichida ochilganmi? (Brauzerda SDK skripti yuklanadi, lekin initData bo'sh,
+// platform = 'unknown' bo'ladi — u holda oddiy brauzer rejimi ishlatiladi.)
+export function isTelegram() {
+  const w = tgWebApp()
+  if (!w) return false
+  try {
+    if (w.initData) return true
+    const pl = String(w.platform || '')
+    if (pl && pl !== 'unknown') return true
+    const u = w.initDataUnsafe || {}
+    return !!(u.user || u.query_id)
+  } catch (e) {
+    return false
+  }
+}
+
+// Ilova ishga tushganda: WebApp.ready() + expand(). requestFullscreen() ATAYIN chaqirilmaydi
+// (ba'zi telefonlarda yuqori tugmalar/notch bilan to'qnashadi) — o'rniga sarlavha ixchamlanadi.
+export function initTelegram() {
+  const w = tgWebApp()
+  const inTg = isTelegram()
+  if (w) {
+    try { if (w.ready) w.ready() } catch (e) { /* ignore */ }
+    try { if (w.expand) w.expand() } catch (e) { /* ignore */ }
+  }
+  try {
+    if (typeof document !== 'undefined') document.documentElement.classList.toggle('tg-webapp', inTg)
+  } catch (e) { /* ignore */ }
+  return inTg
+}
+
+// OpenStreetMap havolasi (lat/lon dan) — serverdagidek format
+export function osmLink(lat, lon) {
+  const la = Number(lat)
+  const lo = Number(lon)
+  if (!Number.isFinite(la) || !Number.isFinite(lo)) return ''
+  return `https://www.openstreetmap.org/?mlat=${la.toFixed(6)}&mlon=${lo.toFixed(6)}#map=17/${la.toFixed(6)}/${lo.toFixed(6)}`
+}

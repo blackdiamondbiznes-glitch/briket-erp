@@ -97,6 +97,10 @@ class Order(Base):
     status: Mapped[str] = mapped_column(String(30), default="yangi")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     access_token_hash: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
+    # Mijoz xaritada belgilagan joylashuv (OpenStreetMap havolasi + koordinatalar)
+    map_url: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lon: Mapped[float | None] = mapped_column(Float, nullable=True)
     items: Mapped[list["OrderItem"]] = relationship(back_populates="order", cascade="all, delete-orphan")
 
 
@@ -133,6 +137,7 @@ class YukXati(Base):
     source_order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id"), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     store: Mapped["Store | None"] = relationship(back_populates="yukxati")
+    source_order: Mapped["Order | None"] = relationship(foreign_keys=[source_order_id])
     items: Mapped[list["YukXatiItem"]] = relationship(back_populates="yuk_xati", cascade="all, delete-orphan")
 
 

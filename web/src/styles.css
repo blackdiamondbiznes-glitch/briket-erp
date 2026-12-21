@@ -683,3 +683,103 @@ select.inp {
 }
 
 .state .btn.errretry { min-height: 44px; padding: 0 22px; }
+
+/* ============================================================
+   1-bosqich + Xarita + Qulayliklar (joriy bosqich)
+   ============================================================ */
+
+/* ---- Telegram Mini App: sarlavha ixcham (requestFullscreen chaqirilmaydi) ---- */
+html.tg-webapp .shead { padding: calc(4px + env(safe-area-inset-top, 0px)) 14px 5px; border-radius: 0 0 16px 16px; }
+html.tg-webapp .shbrand { gap: 7px; }
+html.tg-webapp .shbrand .logo { width: 18px; height: 18px; }
+html.tg-webapp .shbrand b { font-size: 11.5px; letter-spacing: .04em; }
+html.tg-webapp .shbrand small { display: none; }
+html.tg-webapp .bellbtn { width: 34px; height: 34px; border-radius: 10px; }
+html.tg-webapp .bellbtn .ic { width: 16px; height: 16px; }
+html.tg-webapp .suser { padding: 2px 8px 2px 3px; font-size: 11px; }
+html.tg-webapp .suser .av { width: 20px; height: 20px; font-size: 10px; }
+html.tg-webapp .chead { padding: calc(5px + env(safe-area-inset-top, 0px)) 14px 5px; }
+html.tg-webapp .cbrand .logo { width: 22px; height: 22px; }
+html.tg-webapp .cbrand small { display: none; }
+
+/* ---- Miqdor maydoni: − [raqam] + va +10 / +50 ---- */
+.qtywrap { display: inline-flex; flex-direction: column; gap: 5px; align-items: flex-start; }
+.qtyin {
+  width: 46px; min-width: 46px; height: 40px; text-align: center; border: none; background: transparent;
+  font-weight: 800; font-size: 15px; color: var(--ink); font-variant-numeric: tabular-nums; outline: none; padding: 0;
+}
+.qtyin:focus { background: #fff; border-radius: 10px; box-shadow: 0 0 0 2.5px rgba(228, 87, 46, .45); }
+.qty.sm .qtyin { width: 38px; min-width: 38px; font-size: 14px; }
+.qty.off { opacity: .45; }
+.quickrow { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.qbtn {
+  min-height: 30px; padding: 0 10px; border-radius: 99px; border: 1.5px solid var(--line-2);
+  background: #fff; font-size: 11.5px; font-weight: 800; color: var(--coal-700);
+}
+.qbtn:active { background: var(--cream-2); }
+.qbtn:disabled { opacity: .4; }
+.qcap { font-size: 11px; font-weight: 700; color: var(--amber); }
+
+/* ---- Mijozlar katalogi: katta rasmli kartalar ---- */
+.pcard { flex-direction: column; padding: 0; gap: 0; overflow: hidden; border-radius: 19px; }
+.pcard .pimgwrap { display: block; width: 100%; }
+.pcard .pimg { width: 100%; aspect-ratio: 4 / 3; border-radius: 0; }
+.pcard .pinfo { padding: 11px 13px 13px; gap: 3px; }
+.pcard .pname { font-size: 16.5px; }
+.pcard .chev {
+  position: absolute; right: 11px; top: 11px; width: 17px; height: 17px; align-self: auto;
+  color: #fff; background: rgba(20, 21, 24, .5); border-radius: 50%; padding: 6px; box-sizing: content-box;
+}
+.pcard .pcount { left: 10px; bottom: 10px; }
+
+/* «Narx kelishiladi» (chegirma qoidasi o'chiq bo'lganda narx o'rniga) */
+.pricefree {
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 5px; align-self: flex-start;
+  font-size: 12.5px; font-weight: 800; color: var(--coal-700); background: var(--cream-2);
+  border-radius: 10px; padding: 5px 10px;
+}
+.pricefree .ic { width: 14px; height: 14px; }
+.prices .pval.big { font-size: 15.5px; }
+.dbox.free { grid-column: 1 / -1; background: var(--cream-2); }
+.dbox.free .pval { font-size: 15px; color: var(--coal-700); }
+/* Katta hajmda — «Narx kelishiladi» (chegirma qoidasi o'chiq bo'lganda, oddiy narx yonida) */
+.optbox.free { background: var(--cream-2); max-width: 60%; }
+.optbox.free .plabel, .optbox.free .pval { color: var(--coal-700); }
+.optbox.free .pval { font-size: 12.5px; white-space: normal; overflow-wrap: anywhere; }
+.detail-grid .dbox.free { grid-column: auto; }
+.detail-grid .dbox:only-child { grid-column: 1 / -1; }
+
+/* Katalog intro / footer matnlari (admin tahrirlaydi) */
+.catintro { font-size: 13px; font-weight: 600; color: var(--coal-700); line-height: 1.5; background: #fff; border-radius: 14px; padding: 11px 13px; box-shadow: var(--sh-card); }
+.catfoot { font-size: 11.5px; font-weight: 600; color: var(--coal-400); line-height: 1.5; padding: 2px 6px 0; text-align: center; }
+
+/* ---- Do'kon tanlash varag'i ---- */
+.searchbox { position: relative; }
+.searchbox .ic { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--coal-300); }
+.searchbox .inp { padding-left: 36px; }
+.shoplist { display: flex; flex-direction: column; gap: 8px; }
+.shopitem {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: #fff;
+  border: 1.5px solid var(--line); border-radius: 14px; padding: 9px 11px; min-height: 56px;
+}
+.shopitem.on { border-color: var(--ember); box-shadow: 0 0 0 3px rgba(228, 87, 46, .12); }
+.shopitem .sh-ico { width: 34px; height: 34px; border-radius: 10px; background: var(--cream-2); display: grid; place-items: center; flex: none; color: var(--coal-700); }
+.shopitem .sh-txt { flex: 1; min-width: 0; }
+.shopitem b { display: block; font-size: 13.5px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shopitem small { display: block; font-size: 11px; color: var(--coal-400); font-weight: 600; }
+.shopitem .bg { flex: none; }
+.shopadd { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 52px; padding: 0 13px; border-radius: 14px; border: 1.5px dashed var(--ember); background: var(--ember-soft); color: #A8360F; font-size: 13.5px; font-weight: 800; }
+.shopadd .ic { width: 17px; height: 17px; }
+
+/* ---- Xarita tanlash (Leaflet + OpenStreetMap, API kalitsiz) ---- */
+.mappick { width: 100%; height: 260px; border-radius: 14px; overflow: hidden; background: #E9E2D3; box-shadow: var(--sh-card); z-index: 1; }
+.mappick .leaflet-container { width: 100%; height: 100%; background: #E9E2D3; font-family: var(--ff); }
+.bdpin { background: none; border: none; }
+.bdpin-dot { width: 24px; height: 24px; border-radius: 50%; background: var(--ember-d); border: 3px solid #fff; box-shadow: 0 4px 12px rgba(0, 0, 0, .45); box-sizing: border-box; }
+.mapinfo { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; font-weight: 700; color: var(--coal-500); }
+.maploc { display: flex; align-items: center; gap: 6px; background: var(--green-soft); color: #14663A; border-radius: 11px; padding: 8px 10px; font-size: 12px; font-weight: 700; }
+.maploc .ic { width: 15px; height: 15px; }
+.maploc a { margin-left: auto; font-weight: 800; color: #14663A; text-decoration: underline; }
+.pdisc { font-size: 11.5px; font-weight: 700; color: #7A5208; margin-top: 3px; }
+.oacts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.oacts .btn { min-height: 36px; }

@@ -4,6 +4,7 @@ import { api, errText } from './api'
 import { productImages } from './Gallery'
 import { DateInput, Empty, ErrorState, Icon, Loading, Logo, Sheet, ToastHost, useConfirm, useFieldLabels, useToast } from './ui'
 import { NakladnoyBody } from './Nakladnoy'
+import { StoreFormSheet } from './Stores'
 import {
   batchStatus, copyText, daysWord, dmy, fmt, fmtDateTime, loadLS, mln, orderStatus, saveLS, som, spaLink, todayInput,
   todayWord,
@@ -1070,6 +1071,13 @@ function SotuvSection({ sub, onSub }) {
                           <td>
                             <b>{o.customer_name}</b>
                             <div className="muted">{o.phone} · {o.address}</div>
+                            {o.map_url && (
+                              <div className="muted">
+                                <a href={o.map_url} target="_blank" rel="noreferrer" style={{ color: 'var(--ember-d)', fontWeight: 700 }}>
+                                  Xaritada ochish
+                                </a>
+                              </div>
+                            )}
                             {o.note && <div className="muted">Izoh: {o.note}</div>}
                           </td>
                           <td className="muted">{o.items.map((i) => `${i.name} ${i.weight} ×${i.qty}`).join(', ')}</td>
@@ -1215,6 +1223,11 @@ function OrderToYxModal({ order, stores, staffId, staffList = [], toast, onClose
       <div className="card">
         <div className="srow"><span>{order.customer_name} · {order.phone}</span><b>{som(order.total)}</b></div>
         <div className="muted" style={{ fontSize: 11.5, color: 'var(--coal-400)', fontWeight: 600 }}>{order.address}</div>
+        {order.map_url && (
+          <a className="btn ghost xs" href={order.map_url} target="_blank" rel="noreferrer" style={{ marginTop: 5 }}>
+            <Icon name="i-pin" /> Xaritada ochish
+          </a>
+        )}
         <div style={{ marginTop: 6 }}>
           {order.items.map((it, i) => (
             <div className="srow" key={i} style={{ fontSize: 12.5 }}>
@@ -1364,6 +1377,8 @@ function MijozlarSection() {
   const { data, error, loading, reload } = useData(() => api.get('/api/stores'), [])
   const [payStore, setPayStore] = useState(null)
   const [detailId, setDetailId] = useState(null)
+  const [newStore, setNewStore] = useState(false)
+  const [editStore, setEditStore] = useState(null)
 
   if (loading && !data) return <Loading />
   if (error) return <ErrorState text={error} onRetry={reload} />
@@ -1383,7 +1398,12 @@ function MijozlarSection() {
       </div>
 
       <div className="apnl">
-        <h4>Do'konlar va qarzlar</h4>
+        <h4>
+          Do'konlar va qarzlar
+          <button type="button" className="btn primary xs" style={{ marginLeft: 'auto' }} onClick={() => setNewStore(true)}>
+            <Icon name="i-plus" /> Yangi do'kon
+          </button>
+        </h4>
         <div className="tblwrap">
           <table className="tbl">
             <thead>
@@ -1412,6 +1432,7 @@ function MijozlarSection() {
                     <td className="r">
                       <div className="acts">
                         <button type="button" className="btn ghost xs" onClick={() => setDetailId(s.id)}>Batafsil</button>
+                        <button type="button" className="btn soft xs" onClick={() => setEditStore(s)}>Tahrirlash</button>
                         {s.debt > 0 && (
                           <button type="button" className="btn primary xs" onClick={() => setPayStore(s)}>To'lov</button>
                         )}
@@ -1447,6 +1468,31 @@ function MijozlarSection() {
             setPayStore(s)
           }}
           onChanged={reload}
+        />
+      )}
+
+      {newStore && (
+        <StoreFormSheet
+          toast={toast}
+          onClose={() => setNewStore(false)}
+          onSaved={(st) => {
+            setNewStore(false)
+            toast(`«${st.name}» qo'shildi`)
+            reload()
+          }}
+        />
+      )}
+
+      {editStore && (
+        <StoreFormSheet
+          store={editStore}
+          toast={toast}
+          onClose={() => setEditStore(null)}
+          onSaved={(st) => {
+            setEditStore(null)
+            toast(`«${st.name}» saqlandi`)
+            reload()
+          }}
         />
       )}
     </>
@@ -1899,6 +1945,10 @@ function SozlamaSection() {
         />
       </div>
 
+      <div className="agrid first">
+        <KatalogForm values={s} toast={toast} onSaved={st.reload} />
+      </div>
+
       <div className="agrid g11">
         <SettingsForm
           title="To'lov kartasi"
@@ -2040,5 +2090,142 @@ function StaffRow({ s, toast, onSaved }) {
         <button type="button" className="btn soft xs" disabled={!dirty || busy} onClick={save}>{busy ? '…' : 'Saqlash'}</button>
       </td>
     </tr>
+  )
+}
+
+/* =====================================================================
+   SOZLAMALAR → KATALOG (mijozlar ilovasi matnlari va chegirma qoidasi)
+   ===================================================================== */
+function katalogSnapshot(form) {
+  return JSON.stringify(form)
+}
+
+function KatalogForm({ values, toast, onSaved }) {
+  const init = useMemo(() => ({
+    catalog_title: values.catalog_title ?? '',
+    catalog_intro: values.catalog_intro ?? '',
+    catalog_price_text: values.catalog_price_text ?? '',
+    catalog_discount_text: values.catalog_discount_text ?? '',
+    catalog_footer_text: values.catalog_footer_text ?? '',
+    discount_enabled: String(values.discount_enabled ?? '0') === '1',
+    discount_min_qty: String(values.discount_min_qty ?? '100'),
+    discount_type: values.discount_type === 'amount' ? 'amount' : 'percent',
+    discount_value: String(values.discount_value ?? '0'),
+  }), [values.catalog_title, values.catalog_intro, values.catalog_price_text, values.catalog_discount_text,
+    values.catalog_footer_text, values.discount_enabled, values.discount_min_qty, values.discount_type,
+    values.discount_value])
+  const [form, setForm] = useState(init)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => { setForm(init) }, [init])
+
+  const dirty = katalogSnapshot(form) !== katalogSnapshot(init)
+  const set = (k, v) => setForm((p) => ({ ...p, [k]: v }))
+  const digits = (v) => String(v || '').replace(/\D/g, '')
+
+  const save = async () => {
+    setBusy(true)
+    try {
+      await api.patch('/api/settings', {
+        catalog_title: form.catalog_title.trim(),
+        catalog_intro: form.catalog_intro.trim(),
+        catalog_price_text: form.catalog_price_text.trim(),
+        catalog_discount_text: form.catalog_discount_text.trim(),
+        catalog_footer_text: form.catalog_footer_text.trim(),
+        discount_enabled: form.discount_enabled ? '1' : '0',
+        discount_min_qty: parseInt(form.discount_min_qty || '100', 10) || 100,
+        discount_type: form.discount_type,
+        discount_value: parseInt(form.discount_value || '0', 10) || 0,
+      })
+      toast('Katalog sozlamalari saqlandi')
+      onSaved && onSaved()
+    } catch (e) {
+      toast(errText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="apnl">
+      <h4>Katalog — mijozlar ilovasi</h4>
+      <div className="formgrid">
+        <div className="fld">
+          <label>Katalog nomi (yuqori sarlavha)</label>
+          <input className="inp" placeholder="BLACK DIAMOND" value={form.catalog_title} onChange={(e) => set('catalog_title', e.target.value)} />
+        </div>
+        <div className="fld">
+          <label>Katta hajm / optom matni (chegirma o'chiq bo'lganda)</label>
+          <input className="inp" placeholder="Narx kelishiladi" value={form.catalog_price_text} onChange={(e) => set('catalog_price_text', e.target.value)} />
+        </div>
+        <div className="fld full">
+          <label>Katalog intro matni (katalog yuqorisida)</label>
+          <textarea className="inp" rows={2} placeholder="Bo'sh — ko'rsatilmaydi" value={form.catalog_intro} onChange={(e) => set('catalog_intro', e.target.value)} />
+        </div>
+        <div className="fld full">
+          <label>Chegirma matni (qoida yoqilganda ko'rinadi)</label>
+          <input className="inp" placeholder="Bo'sh — avtomatik: «100+ dona — 10% chegirma»" value={form.catalog_discount_text} onChange={(e) => set('catalog_discount_text', e.target.value)} />
+        </div>
+        <div className="fld full">
+          <label>Katalog pastki matni (footer)</label>
+          <textarea className="inp" rows={2} placeholder="Bo'sh — ko'rsatilmaydi" value={form.catalog_footer_text} onChange={(e) => set('catalog_footer_text', e.target.value)} />
+        </div>
+      </div>
+
+      <div className="togrow" style={{ marginTop: 10 }}>
+        <div>
+          <b style={{ fontSize: 13.5 }}>Avtomatik chegirma qoidasi</b>
+          <small>
+            Oddiy (1 dona) narx doim ko'rinadi. O'chiq bo'lsa katta hajm / optom uchun
+            «{form.catalog_price_text.trim() || 'Narx kelishiladi'}» yoziladi va hech qanday narx jim pasaymaydi
+            (eski «100+ optom» qoidasi ishlamaydi). Yoqilsa — quyidagi chegara va chegirma qo'llanadi.
+          </small>
+        </div>
+        <button
+          type="button"
+          className={'switch' + (form.discount_enabled ? ' on' : '')}
+          onClick={() => set('discount_enabled', !form.discount_enabled)}
+          aria-label="Avtomatik chegirma qoidasi"
+        />
+      </div>
+
+      {form.discount_enabled && (
+        <div className="formgrid" style={{ marginTop: 9 }}>
+          <div className="fld">
+            <label>Nechta donadan (N)</label>
+            <input className="inp num" inputMode="numeric" value={form.discount_min_qty} onChange={(e) => set('discount_min_qty', digits(e.target.value))} />
+          </div>
+          <div className="fld">
+            <label>Chegirma turi</label>
+            <div className="seg">
+              <button type="button" className={form.discount_type === 'percent' ? 'on' : ''} onClick={() => set('discount_type', 'percent')}>Foiz (%)</button>
+              <button type="button" className={form.discount_type === 'amount' ? 'on' : ''} onClick={() => set('discount_type', 'amount')}>Summa (so'm)</button>
+            </div>
+          </div>
+          <div className="fld">
+            <label>{form.discount_type === 'percent' ? 'Chegirma foizi (%)' : "Chegirma summasi (so'm / dona)"}</label>
+            <input className="inp num" inputMode="numeric" value={form.discount_value} onChange={(e) => set('discount_value', digits(e.target.value))} />
+          </div>
+          <div className="fld" style={{ justifyContent: 'flex-end' }}>
+            <div className="muted" style={{ fontSize: 11.5, color: 'var(--coal-400)', fontWeight: 600 }}>
+              {form.discount_type === 'percent'
+                ? `${form.discount_min_qty || 0}+ dona: narx ${form.discount_value || 0}% ga kamayadi`
+                : `${form.discount_min_qty || 0}+ dona: har bir dona ${fmt(form.discount_value)} so'm arzonlashadi`}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="muted" style={{ fontSize: 11, color: 'var(--coal-400)', fontWeight: 600, marginTop: 8 }}>
+        Kontaktlar (telefon, Telegram, manzil, ish vaqti, xarita havolasi) yuqoridagi «Kompaniya» bo'limida tahrirlanadi.
+      </div>
+
+      <div className="savebar">
+        <span className={'dirty' + (dirty ? '' : ' ok')}>{dirty ? "Saqlanmagan o'zgarishlar bor" : 'Barcha maydonlar saqlangan'}</span>
+        <button type="button" className="btn primary sm" disabled={busy || !dirty} onClick={save}>
+          <Icon name="i-check" /> {busy ? 'Saqlanmoqda…' : 'Saqlash'}
+        </button>
+      </div>
+    </div>
   )
 }

@@ -49,6 +49,66 @@ def threshold(db: Session) -> int:
         return 100
 
 
+# ------------------------------------------------------------------ mijozlar katalogi: matnlar va chegirma qoidasi
+CATALOG_TEXT_DEFAULTS = {
+    "catalog_title": "BLACK DIAMOND",
+    "catalog_intro": "",
+    "catalog_price_text": "Narx kelishiladi",
+    "catalog_discount_text": "",
+    "catalog_footer_text": "",
+}
+DISCOUNT_DEFAULTS = {
+    "discount_enabled": "0",
+    "discount_min_qty": "100",
+    "discount_type": "percent",
+    "discount_value": "0",
+}
+
+
+def _int_setting(db: Session, key: str, default: int) -> int:
+    try:
+        return int(float(get_setting(db, key, str(default)) or default))
+    except (TypeError, ValueError):
+        return default
+
+
+def catalog_discount(db: Session) -> dict:
+    """Katalogdagi avtomatik chegirma qoidasi. O'chiq bo'lsa narx hech qachon jim pasaymaydi."""
+    enabled = str(get_setting(db, "discount_enabled", "0") or "0").strip().lower() in ("1", "true", "yes", "on")
+    min_qty = max(1, _int_setting(db, "discount_min_qty", 100))
+    dtype = str(get_setting(db, "discount_type", "percent") or "percent").strip().lower()
+    if dtype not in ("percent", "amount"):
+        dtype = "percent"
+    value = max(0, _int_setting(db, "discount_value", 0))
+    return {"enabled": enabled, "min_qty": min_qty, "type": dtype, "value": value}
+
+
+def catalog_public(db: Session) -> dict:
+    """Mijoz ilovasiga ochiq katalog sozlamalari (bo'sh matnlar standart qiymat bilan)."""
+    out: dict[str, str] = {}
+    for k, default in CATALOG_TEXT_DEFAULTS.items():
+        v = get_setting(db, k, "")
+        out[k] = v if (v or "").strip() else default
+    d = catalog_discount(db)
+    out["discount_enabled"] = "1" if d["enabled"] else "0"
+    out["discount_min_qty"] = str(d["min_qty"])
+    out["discount_type"] = d["type"]
+    out["discount_value"] = str(d["value"])
+    return out
+
+
+def catalog_price(db: Session, product: m.Product, qty: int, cfg: dict | None = None) -> int:
+    """Mijoz buyurtmasidagi narx. Qoida o'chiq → faqat asosiy narx (optom narxga jim o'tish yo'q).
+    Qoida yoqilgan va qty >= min_qty → asosiy narxdan chegirma (foiz yoki so'm)."""
+    cfg = cfg or catalog_discount(db)
+    base = int(product.base_price or 0)
+    if not cfg["enabled"] or qty < cfg["min_qty"] or cfg["value"] <= 0:
+        return base
+    if cfg["type"] == "percent":
+        return max(0, int(round(base * (100 - min(100, cfg["value"])) / 100)))
+    return max(0, base - cfg["value"])
+
+
 def norm_phone(s: str) -> str:
     return "".join(ch for ch in (s or "") if ch.isdigit())
 
@@ -96,6 +156,7 @@ def order_dict(o: m.Order) -> dict:
     return {
         "id": o.id, "code": o.code, "customer_name": o.customer_name, "phone": o.phone,
         "address": o.address, "note": o.note, "total": o.total, "status": o.status,
+        "map_url": o.map_url or "", "lat": o.lat, "lon": o.lon,
         "created_at": iso_dt(o.created_at),
         "items": [
             {"product_id": i.product_id, "name": i.name, "weight": i.weight,
@@ -292,7 +353,10 @@ def yx_items(y: m.YukXati) -> list[dict]:
 def yx_dict(y: m.YukXati, paid: int, debt: int, un: dict[int, str], sn: dict[int, str]) -> dict:
     buyer = y.store.name if y.store else (y.customer_name or "Mijoz")
     items = yx_items(y)
-    doc = nakladnoy_text(y.number, y.date, buyer, y.payment_type, items, y.total, paid, debt, y.due_date)
+    src = y.source_order if y.source_order_id else None
+    map_url = (src.map_url or "") if src else ""
+    doc = nakladnoy_text(y.number, y.date, buyer, y.payment_type, items, y.total, paid, debt, y.due_date,
+                         map_url=map_url)
     return {
         "id": y.id, "number": f"{y.number:04d}", "date": y.date.isoformat(),
         "store_id": y.store_id, "store_name": y.store.name if y.store else None,
@@ -302,7 +366,7 @@ def yx_dict(y: m.YukXati, paid: int, debt: int, un: dict[int, str], sn: dict[int
         "payment_type": y.payment_type, "total": y.total, "paid": paid, "debt": debt,
         "due_date": y.due_date.isoformat() if y.due_date else None,
         "days_left": days_left(y.due_date), "note": y.note,
-        "source_order_id": y.source_order_id,
+        "source_order_id": y.source_order_id, "map_url": map_url,
         "status": "qarz" if debt > 0 else "tolangan",
         "items": items, "doc_text": doc,
     }
@@ -592,8 +656,26 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def clean_map_url(map_url: str = "", lat=None, lon=None) -> str:
+    """Xarita havolasi: faqat http(s), 500 belgidan oshmaydi. Koordinata bo'lsa OSM havolasi yasaladi."""
+    url = (map_url or "").strip()
+    if url and not url.lower().startswith(("http://", "https://")):
+        url = ""
+    if len(url) > 500:
+        url = ""
+    if not url and lat is not None and lon is not None:
+        try:
+            la, lo = float(lat), float(lon)
+        except (TypeError, ValueError):
+            return ""
+        if -90 <= la <= 90 and -180 <= lo <= 180:
+            url = f"https://www.openstreetmap.org/?mlat={la:.6f}&mlon={lo:.6f}#map=17/{la:.6f}/{lo:.6f}"
+    return url
+
+
 def create_order(db: Session, *, phone: str, address: str, note: str, customer_name: str,
-                 items: list) -> tuple[m.Order, str]:
+                 items: list, map_url: str = "", lat: float | None = None,
+                 lon: float | None = None) -> tuple[m.Order, str]:
     phone = (phone or "").strip()
     address = (address or "").strip()
     if len(norm_phone(phone)) < 9:
@@ -602,8 +684,7 @@ def create_order(db: Session, *, phone: str, address: str, note: str, customer_n
         raise HTTPException(400, "Yetkazib berish manzilini kiriting")
     if not items:
         raise HTTPException(400, "Savat bo'sh")
-    th = threshold(db)
-    rows, total = [], 0
+    cfg = catalog_discount(db)
     need: dict[int, tuple[m.Product, int]] = {}
     for it in items:
         prod = db.get(m.Product, int(it.product_id))
@@ -613,18 +694,22 @@ def create_order(db: Session, *, phone: str, address: str, note: str, customer_n
             raise HTTPException(400, "Miqdor noto'g'ri")
         prev_qty = need[prod.id][1] if prod.id in need else 0
         need[prod.id] = (prod, prev_qty + it.qty)
-        price = prod.optom_price if it.qty >= th else prod.base_price
-        lt = price * it.qty
-        total += lt
-        rows.append((prod, it.qty, price, lt))
     for _pid, (prod, req_qty) in need.items():
         if req_qty > prod.stock:
             raise HTTPException(400, f"«{prod.name}» omborda yetarli emas (qoldiq: {prod.stock} dona, so'ralgan: {req_qty})")
+    rows, total = [], 0
+    for it in items:
+        prod, full_qty = need[int(it.product_id)]
+        price = catalog_price(db, prod, full_qty, cfg)
+        lt = price * it.qty
+        total += lt
+        rows.append((prod, it.qty, price, lt))
     code = allocate_number(db, "order_code", floor=db.scalar(select(func.max(m.Order.code))) or ORDER_FLOOR)
     token = secrets.token_urlsafe(24)
     order = m.Order(code=code, customer_name=(customer_name or "").strip() or "Mijoz",
                     phone=phone, address=address, note=(note or "").strip(), status="yangi",
-                    total=total, created_at=utc_now(), access_token_hash=hash_token(token))
+                    total=total, created_at=utc_now(), access_token_hash=hash_token(token),
+                    map_url=clean_map_url(map_url, lat, lon), lat=lat, lon=lon)
     db.add(order)
     db.flush()
     for prod, qty, price, lt in rows:
@@ -634,7 +719,8 @@ def create_order(db: Session, *, phone: str, address: str, note: str, customer_n
     db.refresh(order)
     body = order_text(order.code, order.customer_name, order.phone, order.address,
                       [{"name": i.name, "weight": i.weight, "qty": i.qty, "price": i.price,
-                        "line_total": i.line_total} for i in order.items], order.total, order.note)
+                        "line_total": i.line_total} for i in order.items], order.total, order.note,
+                      map_url=order.map_url or "")
     db.add(m.Notification(kind="order", title=f"🛒 Mijozdan buyurtma — № {order.code}",
                           body=body, order_id=order.id, status="new", created_at=utc_now()))
     db.commit()

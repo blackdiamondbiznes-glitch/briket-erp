@@ -17,10 +17,10 @@ from auth import Access, require_owner
 from config import tashkent_today
 from database import get_db
 from product_images import dump_image_list, parse_image_list, product_gallery, resolve_images
-from services import (access_request_dict, approve_request, owner_overview, order_dict, product_dict,
-                      reject_request, reminders_payload, revoke_user, staff_dict, staff_names, store_ledger,
-                      ulush_payload, ulush_withdraw, user_dict, user_names, yx_money, yx_dict,
-                      threshold, get_setting, set_setting)
+from services import (CATALOG_TEXT_DEFAULTS, DISCOUNT_DEFAULTS, access_request_dict, approve_request,
+                      owner_overview, order_dict, product_dict, reject_request, reminders_payload, revoke_user,
+                      staff_dict, staff_names, store_ledger, ulush_payload, ulush_withdraw, user_dict,
+                      user_names, yx_money, yx_dict, threshold, get_setting, set_setting)
 
 router = APIRouter(prefix="/api")
 
@@ -28,7 +28,11 @@ SETTINGS_ALLOWED = {
     "company_name", "company_phone", "company_telegram", "company_address",
     "hours_week", "hours_sun", "map_url", "card_type", "card_number", "card_holder",
     "optom_threshold", "reminder_time", "catalog_url", "bot_customer", "bot_staff",
+    # Mijozlar katalogi: matnlar va avtomatik chegirma qoidasi (Admin → Sozlamalar → Katalog)
+    "catalog_title", "catalog_intro", "catalog_price_text", "catalog_discount_text", "catalog_footer_text",
+    "discount_enabled", "discount_min_qty", "discount_type", "discount_value",
 }
+SETTINGS_INT_KEYS = {"optom_threshold", "discount_min_qty", "discount_value"}
 
 
 # ------------------------------------------------------------------ egasi kabineti
@@ -171,7 +175,9 @@ def product_patch(pid: int, payload: ProductIn, access: Access = Depends(require
 # ------------------------------------------------------------------ sozlamalar, tizim, xodimlar
 @router.get("/settings")
 def settings_all(access: Access = Depends(require_owner), db: Session = Depends(get_db)):
-    return {"settings": {r.key: r.value for r in db.scalars(select(m.Setting)).all()}}
+    raw = {r.key: r.value for r in db.scalars(select(m.Setting)).all()}
+    # Katalog sozlamalari hali yozilmagan bo'lsa — amaldagi standart qiymatlar ko'rsatiladi
+    return {"settings": {**CATALOG_TEXT_DEFAULTS, **DISCOUNT_DEFAULTS, **raw}}
 
 
 @router.patch("/settings")
@@ -181,11 +187,17 @@ def settings_patch(payload: dict = Body(...), access: Access = Depends(require_o
     for k, v in payload.items():
         if k not in SETTINGS_ALLOWED:
             continue
-        if k == "optom_threshold":
+        if k in SETTINGS_INT_KEYS:
             try:
                 v = int(v)
             except (TypeError, ValueError):
-                raise HTTPException(400, "Optom chegarasi butun son bo'lsin")
+                raise HTTPException(400, "Qiymat butun son bo'lsin")
+            if v < 0 or (k == "discount_min_qty" and v < 1):
+                raise HTTPException(400, "Qiymat noto'g'ri")
+        if k == "discount_type" and str(v) not in ("percent", "amount"):
+            raise HTTPException(400, "Chegirma turi: percent yoki amount")
+        if k == "discount_enabled":
+            v = "1" if str(v).strip().lower() in ("1", "true", "yes", "on") else "0"
         set_setting(db, k, v)
         changed[k] = str(v)
     db.commit()

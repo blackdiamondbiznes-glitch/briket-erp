@@ -305,3 +305,49 @@ export function useFieldLabels() {
     return () => mo.disconnect()
   }, [])
 }
+
+// ---------------- Miqdor maydoni (qo'lda kiritish + tez tugmalar) ----------------
+// − [raqam] +  va  +10 / +50 tugmalari. Qo'lda kiritish inputMode="numeric";
+// qiymat har doim [min..max] oralig'ida qisiladi (ombor qoldig'idan oshmaydi).
+export function QtyInput({
+  value, onChange, max = 9999, min = 0, quick = [10, 50], small = false,
+  label = 'Miqdor', disabled = false,
+}) {
+  const cap = Math.max(min, Number(max) || 0)
+  const v = Math.min(cap, Math.max(min, Number(value) || 0))
+  const set = (n) => {
+    const x = Math.min(cap, Math.max(min, Math.round(Number(n) || 0)))
+    if (x !== v) onChange && onChange(x)
+  }
+  const off = disabled || cap <= 0
+  return (
+    <div className="qtywrap">
+      <div className={'qty' + (small ? ' sm' : '')}>
+        <button type="button" onClick={() => set(v - 1)} disabled={off || v <= min} aria-label="Kamaytirish">−</button>
+        <input
+          className="qtyin"
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          autoComplete="off"
+          aria-label={label}
+          value={String(v)}
+          disabled={off}
+          onChange={(e) => set(String(e.target.value).replace(/\D/g, '') || 0)}
+          onFocus={(e) => { try { e.target.select() } catch (err) { /* ignore */ } }}
+        />
+        <button type="button" onClick={() => set(v + 1)} disabled={off || v >= cap} aria-label="Oshirish">+</button>
+      </div>
+      {quick && quick.length > 0 && (
+        <div className="quickrow">
+          {quick.map((n) => (
+            <button type="button" key={n} className="qbtn" disabled={off || v >= cap} onClick={() => set(v + n)}>
+              +{n}
+            </button>
+          ))}
+          {cap > 0 && v >= cap && <span className="qcap">ombor {cap} dona</span>}
+        </div>
+      )}
+    </div>
+  )
+}

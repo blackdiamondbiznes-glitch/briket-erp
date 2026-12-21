@@ -8,7 +8,7 @@ from datetime import date as DateT
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -21,8 +21,8 @@ from database import get_db
 from services import (access_request_dict, cabinet_payload, create_yukxati, get_setting, list_yukxati,
                       my_price_rows, notifications_payload, order_dict, patch_yukxati, price_for,
                       record_payment, reminder_text, reminders_payload, request_access, set_my_prices,
-                      staff_dict, staff_names, store_detail_payload, store_ledger, stores_payload,
-                      threshold, ulush_payload, user_names, yx_dict, yx_money, export_text)
+                      staff_dict, staff_names, store_brief, store_detail_payload, store_ledger,
+                      stores_payload, threshold, ulush_payload, user_names, yx_dict, yx_money, export_text)
 from texts import ad_text, all_ad_text
 
 router = APIRouter(prefix="/api")
@@ -152,6 +152,76 @@ def stores_directory(access: Access = Depends(require_access), db: Session = Dep
     """Savdo formasi uchun do'kon nomlari. Qarz, telefon va manzil ko'rinmaydi."""
     rows = db.scalars(select(m.Store).where(m.Store.is_active).order_by(m.Store.name)).all()
     return {"stores": [{"id": s.id, "name": s.name} for s in rows]}
+
+
+class StoreIn(BaseModel):
+    name: str = Field(max_length=120)
+    phone: str = Field(default="", max_length=40)
+    address: str = Field(default="", max_length=240)
+    map_url: str = Field(default="", max_length=300)
+
+
+class StorePatch(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=40)
+    address: str | None = Field(default=None, max_length=240)
+    map_url: str | None = Field(default=None, max_length=300)
+
+
+def _store_name_free(db: Session, name: str, exclude_id: int | None = None) -> bool:
+    q = select(m.Store.id).where(func.lower(m.Store.name) == name.lower())
+    if exclude_id:
+        q = q.where(m.Store.id != exclude_id)
+    return db.scalar(q.limit(1)) is None
+
+
+@router.post("/stores")
+def store_create(payload: StoreIn, access: Access = Depends(require_access), db: Session = Depends(get_db)):
+    """Yangi do'kon (savdo ekranidagi «+ Yangi do'kon qo'shish» va admin «Do'konlar»)."""
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(400, "Do'kon nomini kiriting")
+    if not _store_name_free(db, name):
+        raise HTTPException(400, f"«{name}» nomli do'kon allaqachon bor")
+    s = m.Store(name=name, phone=(payload.phone or "").strip(), address=(payload.address or "").strip(),
+                map_url=(payload.map_url or "").strip() or "", is_active=True)
+    db.add(s)
+    db.commit()
+    db.refresh(s)
+    return {"store": store_brief(s, store_ledger(db, s, staff_scope(access, None)))}
+
+
+@router.patch("/stores/{sid}")
+def store_patch(sid: int, payload: StorePatch, access: Access = Depends(require_access),
+                db: Session = Depends(get_db)):
+    """Do'kon ma'lumotlarini tahrirlash. Xodim faqat o'ziga tegishli (yoki hali sotilmagan) do'konni o'zgartiradi."""
+    s = db.get(m.Store, sid)
+    if not s:
+        raise HTTPException(404, "Do'kon topilmadi")
+    scope = staff_scope(access, None)
+    if scope is not None:
+        own_yx = db.scalar(select(m.YukXati.id).where(m.YukXati.store_id == sid,
+                                                      m.YukXati.staff_id == scope).limit(1))
+        any_yx = db.scalar(select(m.YukXati.id).where(m.YukXati.store_id == sid).limit(1))
+        if not own_yx and any_yx:
+            raise HTTPException(403, detail={"message": "Boshqa xodimning do'konini tahrirlash mumkin emas.",
+                                             "reason": "other_staff"})
+    if payload.name is not None:
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(400, "Do'kon nomini kiriting")
+        if not _store_name_free(db, name, exclude_id=sid):
+            raise HTTPException(400, f"«{name}» nomli do'kon allaqachon bor")
+        s.name = name
+    if payload.phone is not None:
+        s.phone = payload.phone.strip()
+    if payload.address is not None:
+        s.address = payload.address.strip()
+    if payload.map_url is not None:
+        s.map_url = payload.map_url.strip()
+    db.commit()
+    db.refresh(s)
+    return {"store": store_brief(s, store_ledger(db, s, scope))}
 
 
 @router.get("/stores/{sid}")

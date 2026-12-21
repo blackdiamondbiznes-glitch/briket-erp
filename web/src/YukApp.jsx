@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, errText } from './api'
 import Gallery, { productImages } from './Gallery'
 import { LockedScreen, MyPricesView, OwnerCabinet, StoresCopyView } from './YukExtras'
-import { DateInput, Empty, ErrorState, Icon, Loading, Logo, Sheet, ToastHost, useConfirm, useFieldLabels, useToast } from './ui'
+import { DateInput, Empty, ErrorState, Icon, Loading, Logo, QtyInput, Sheet, ToastHost, useConfirm, useFieldLabels, useToast } from './ui'
+import { StoreFormSheet, StorePickSheet } from './Stores'
 import { NakladnoyBody } from './Nakladnoy'
 import {
   copyText, daysWord, dmy, fmt, fmtDateTime, initials, loadLS, navigate, normPhone, saveLS, shareText, som, todayInput,
@@ -77,6 +78,11 @@ export default function YukApp() {
         title={auth ? 'Telegram orqali oching' : undefined}
         text={errText(meErr)}
         onRetry={auth ? undefined : () => loadMe()}
+        action={auth ? (
+          <a className="btn primary" href="https://t.me/briketborbot" target="_blank" rel="noreferrer">
+            <Icon name="i-send" /> Telegramda ochish
+          </a>
+        ) : undefined}
       />
     )
   }
@@ -299,7 +305,7 @@ function YukInner({ me }) {
                   id={view.id}
                   onBack={() => popView()}
                   toast={toast}
-                  onChanged={reloadStores}
+                  onChanged={refreshBase}
                   onOpenNakladnoy={async (id) => {
                     try {
                       const yx = await api.get('/api/yukxati/' + id)
@@ -394,18 +400,22 @@ function YukInner({ me }) {
                   products={products}
                   threshold={threshold}
                   stores={storeDir.length ? storeDir : stores}
+                  debts={stores}
                   staffId={staff.id}
                   newOrders={newOrders}
                   newOrdersCount={newOrdersCount}
                   onOpenXabarlar={openXabarlar}
                   toast={toast}
                   onCreated={onYukXatiCreated}
+                  onStoresChanged={refreshBase}
                 />
               )}
               {!view && tab === 'dokon' && (
                 <DokonTab
                   stores={stores}
                   threshold={threshold}
+                  toast={toast}
+                  onChanged={refreshBase}
                   onOpen={(id) => pushView({ name: 'store', id })}
                   onOpenCopy={() => pushView({ name: 'copyall' })}
                 />
@@ -454,9 +464,14 @@ function YukInner({ me }) {
 /* =====================================================================
    SOTUV — yangi yuk xati yaratish
    ===================================================================== */
-function SotuvView({ products, threshold, stores, staffId, newOrders, newOrdersCount = 0, onOpenXabarlar, toast, onCreated }) {
+function SotuvView({ products, threshold, stores, debts = [], staffId, newOrders, newOrdersCount = 0, onOpenXabarlar, toast, onCreated, onStoresChanged }) {
   const [buyerType, setBuyerType] = useState('store')
   const [storeId, setStoreId] = useState('')
+  const [pickStore, setPickStore] = useState(false)
+  // «Yuk xati yaratish» bosilganda do'kon tanlanmagan bo'lsa — tanlash varag'i ochiladi;
+  // do'kon tanlangach/qo'shilgach yuk xati avtomatik yaratiladi.
+  const [pickForSubmit, setPickForSubmit] = useState(false)
+  const [selPick, setSelPick] = useState(null)
   const [customerName, setCustomerName] = useState('')
   const [lines, setLines] = useState({}) // id -> { qty, price: ''|digits, manual }
   const [payType, setPayType] = useState('naqd')
@@ -467,7 +482,11 @@ function SotuvView({ products, threshold, stores, staffId, newOrders, newOrdersC
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
 
-  const selStore = stores.find((s) => String(s.id) === String(storeId))
+  const selStore =
+    (debts || []).find((s) => String(s.id) === String(storeId)) ||
+    (selPick && String(selPick.id) === String(storeId) ? selPick : null) ||
+    (stores || []).find((s) => String(s.id) === String(storeId)) ||
+    null
 
   const priceFor = (p, l) => {
     if (l && l.manual && l.price !== '') return Number(l.price)
@@ -477,7 +496,7 @@ function SotuvView({ products, threshold, stores, staffId, newOrders, newOrdersC
   const setQty = (p, q) =>
     setLines((prev) => {
       const cur = prev[p.id] || { qty: 0, price: '', manual: false }
-      return { ...prev, [p.id]: { ...cur, qty: Math.max(0, q) } }
+      return { ...prev, [p.id]: { ...cur, qty: Math.max(0, Math.min(Math.round(Number(q) || 0), p.stock)) } }
     })
   const setManualPrice = (p, v) =>
     setLines((prev) => {
@@ -496,8 +515,14 @@ function SotuvView({ products, threshold, stores, staffId, newOrders, newOrdersC
   const paidFinal = fullPaid ? total : Math.min(Math.max(0, parseInt(paid || '0', 10) || 0), total)
   const debt = total - paidFinal
 
-  const submit = async () => {
-    if (buyerType === 'store' && !storeId) return toast("Do'konni tanlang")
+  const submit = async (pickedId) => {
+    const sid = pickedId != null && pickedId !== '' ? String(pickedId) : storeId
+    if (buyerType === 'store' && !sid) {
+      if (!chosen.length) return toast('Kamida bitta mahsulot tanlang')
+      setPickForSubmit(true)
+      setPickStore(true)
+      return
+    }
     if (buyerType === 'other' && !customerName.trim()) return toast('Mijoz ismini kiriting')
     if (!chosen.length) return toast('Kamida bitta mahsulot tanlang')
     for (const p of chosen) {
@@ -514,7 +539,7 @@ function SotuvView({ products, threshold, stores, staffId, newOrders, newOrdersC
     setSaving(true)
     try {
       const yx = await api.post('/api/yukxati', {
-        store_id: buyerType === 'store' ? Number(storeId) : null,
+        store_id: buyerType === 'store' ? Number(sid) : null,
         customer_name: buyerType === 'other' ? customerName.trim() : '',
         staff_id: staffId,
         date,
@@ -558,13 +583,17 @@ function SotuvView({ products, threshold, stores, staffId, newOrders, newOrdersC
         </div>
         {buyerType === 'store' ? (
           <>
-            <select className="inp" aria-label="Do'konni tanlang" value={storeId} onChange={(e) => setStoreId(e.target.value)}>
-              <option value="">— Do'konni tanlang —</option>
-              {stores.map((s) => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
-            </select>
-            {selStore && (
+            <button type="button" className="shopitem" onClick={() => setPickStore(true)} aria-label="Do'konni tanlash">
+              <span className="sh-ico"><Icon name="i-shop" /></span>
+              <span className="sh-txt">
+                <b>{selStore ? selStore.name : "Do'konni tanlang"}</b>
+                <small>{selStore ? (selStore.phone || selStore.address || "Tanlangan do'kon") : "Ro'yxatdan qidirib tanlang yoki yangi do'kon qo'shing"}</small>
+              </span>
+              {selStore && selStore.debt > 0
+                ? <span className="bg amber">{som(selStore.debt)}</span>
+                : <Icon name="i-chev" style={{ width: 16, height: 16, color: 'var(--coal-300)' }} />}
+            </button>
+            {selStore && selStore.debt !== undefined && (
               <div className={'note' + (selStore.debt > 0 ? ' warn' : ' ok')}>
                 <Icon name={selStore.debt > 0 ? 'i-alert' : 'i-check'} />
                 {selStore.debt > 0
@@ -595,29 +624,32 @@ function SotuvView({ products, threshold, stores, staffId, newOrders, newOrdersC
                 <div className="pimg xs" style={{ backgroundImage: `url(${p.image})` }} />
                 <div className="litem-name">
                   <b>{p.name} <span style={{ fontWeight: 600, color: 'var(--coal-400)' }}>· {p.weight}</span></b>
-                  <small>Omborda: {p.stock} dona</small>
+                  <small>
+                    Omborda: {p.stock} dona
+                    {has && l.qty >= threshold && (
+                      <button
+                        type="button"
+                        className="opt-on"
+                        style={{ border: 'none', marginLeft: 6 }}
+                        onClick={() => applyOptom(p)}
+                        title="Optom narxni qo'llash"
+                      >
+                        optom · {fmt(p.optom_price)}
+                      </button>
+                    )}
+                  </small>
                 </div>
                 <div className="litem-sum">{has ? som(l.qty * price) : '—'}</div>
               </div>
               <div className="litem-bottom">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <div className="qty sm">
-                    <button type="button" onClick={() => setQty(p, l.qty - 1)} disabled={!has} aria-label="Kamaytirish">−</button>
-                    <b>{l.qty}</b>
-                    <button type="button" onClick={() => setQty(p, l.qty + 1)} aria-label="Oshirish">+</button>
-                  </div>
-                  {has && l.qty >= threshold && (
-                    <button
-                      type="button"
-                      className="opt-on"
-                      style={{ border: 'none' }}
-                      onClick={() => applyOptom(p)}
-                      title="Optom narxni qo'llash"
-                    >
-                      optom · {fmt(p.optom_price)}
-                    </button>
-                  )}
-                </div>
+                <QtyInput
+                  value={l.qty}
+                  onChange={(q) => setQty(p, q)}
+                  min={0}
+                  max={p.stock}
+                  small
+                  label={`${p.name}: miqdor`}
+                />
                 {has && (
                   <label className="pricein">
                     1 dona
@@ -705,9 +737,32 @@ function SotuvView({ products, threshold, stores, staffId, newOrders, newOrdersC
         )}
       </div>
 
-      <button type="button" className="btn primary block" disabled={saving || total <= 0} onClick={submit}>
+      <button type="button" className="btn primary block" disabled={saving || total <= 0} onClick={() => submit()}>
         <Icon name="i-receipt" /> {saving ? 'Yaratilmoqda…' : 'Yuk xati yaratish'}
       </button>
+
+      {pickStore && (
+        <StorePickSheet
+          stores={stores}
+          debts={debts}
+          value={storeId}
+          toast={toast}
+          onClose={() => {
+            setPickStore(false)
+            setPickForSubmit(false)
+          }}
+          onSelect={(st) => {
+            setStoreId(String(st.id))
+            setSelPick(st)
+            setPickStore(false)
+            if (onStoresChanged) onStoresChanged()
+            if (pickForSubmit) {
+              setPickForSubmit(false)
+              submit(st.id)
+            }
+          }}
+        />
+      )}
     </>
   )
 }
@@ -715,7 +770,8 @@ function SotuvView({ products, threshold, stores, staffId, newOrders, newOrdersC
 /* =====================================================================
    DO'KONLAR
    ===================================================================== */
-function DokonTab({ stores, onOpen, onOpenCopy }) {
+function DokonTab({ stores, onOpen, onOpenCopy, toast, onChanged }) {
+  const [adding, setAdding] = useState(false)
   return (
     <>
       <div className="stitle">
@@ -731,6 +787,20 @@ function DokonTab({ stores, onOpen, onOpenCopy }) {
           <Icon name="i-copy" /> Barchasini nusxalash
         </button>
       </div>
+      <button type="button" className="btn primary block" onClick={() => setAdding(true)}>
+        <Icon name="i-plus" /> Yangi do'kon qo'shish
+      </button>
+      {adding && (
+        <StoreFormSheet
+          toast={toast}
+          onClose={() => setAdding(false)}
+          onSaved={(st) => {
+            setAdding(false)
+            toast(`«${st.name}» qo'shildi`)
+            onChanged && onChanged()
+          }}
+        />
+      )}
       {!stores.length && <Empty icon="i-shop" title="Do'konlar yo'q" text="Hozircha do'kon qo'shilmagan." />}
       {stores.map((s) => {
         const dw = daysWord(s.days_left)
@@ -771,6 +841,7 @@ function StoreView({ id, onBack, toast, onChanged, onOpenNakladnoy }) {
   const [data, setData] = useState(null)
   const [err, setErr] = useState(null)
   const [paySheet, setPaySheet] = useState(false)
+  const [edit, setEdit] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -792,7 +863,12 @@ function StoreView({ id, onBack, toast, onChanged, onOpenNakladnoy }) {
   const dw = daysWord(data.days_left)
   return (
     <>
-      <button type="button" className="backrow" onClick={onBack}><Icon name="i-back" /> Do'konlar</button>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <button type="button" className="backrow" onClick={onBack}><Icon name="i-back" /> Do'konlar</button>
+        <button type="button" className="btn ghost sm" onClick={() => setEdit(true)}>
+          <Icon name="i-edit" /> Tahrirlash
+        </button>
+      </div>
 
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div className="ohead">
@@ -858,6 +934,20 @@ function StoreView({ id, onBack, toast, onChanged, onOpenNakladnoy }) {
             onChanged && onChanged()
           }}
           toast={toast}
+        />
+      )}
+
+      {edit && (
+        <StoreFormSheet
+          store={data}
+          toast={toast}
+          onClose={() => setEdit(false)}
+          onSaved={(st) => {
+            setEdit(false)
+            setData((prev) => ({ ...prev, ...st }))
+            toast("Do'kon saqlandi")
+            onChanged && onChanged()
+          }}
         />
       )}
     </>
@@ -1531,6 +1621,11 @@ function XabarlarView({ notifs, totalCount, hasMore, onLoadMore, openOrderId, on
               <small>{fmtDateTime(n.created_at)}</small>
             </div>
             <div className="nbody">{cleanNotifBody(n.title, n.body)}</div>
+            {n.order && n.order.map_url && (
+              <a className="btn ghost sm" href={n.order.map_url} target="_blank" rel="noreferrer" style={{ alignSelf: 'flex-start' }}>
+                <Icon name="i-pin" /> Xaritada ochish
+              </a>
+            )}
             <div className="ohead">
               <span className={'bg ' + st[0]}>{st[1]}</span>
               {n.order && <span className="odate">Jami: {som(n.order.total)}</span>}
@@ -1612,6 +1707,17 @@ function OrderToYxSheet({ order, stores, staffId, toast, onClose, onSubmit }) {
 
   return (
     <Sheet title={`Yuk xati — buyurtma № ${order.code}`} onClose={onClose}>
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div className="srow"><span>Mijoz</span><b>{order.customer_name}</b></div>
+        <div className="srow"><span>Telefon</span><b>{order.phone}</b></div>
+        <div className="srow"><span>Manzil</span><b style={{ textAlign: 'right' }}>{order.address}</b></div>
+        {order.map_url && (
+          <a className="btn ghost sm" href={order.map_url} target="_blank" rel="noreferrer" style={{ marginTop: 4 }}>
+            <Icon name="i-pin" /> Xaritada ochish
+          </a>
+        )}
+      </div>
+
       <div className="card">
         <div className="slabel" style={{ marginBottom: 2 }}>Buyurtma tarkibi</div>
         {order.items.map((it, i) => (

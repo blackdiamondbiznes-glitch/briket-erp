@@ -10,8 +10,8 @@ import models as m
 from auth import Access, optional_access
 from config import utc_now
 from database import get_db
-from services import (cancel_order, create_order, get_setting, hash_token, order_dict,
-                      orders_for_tokens, product_dict, threshold, iso_dt)
+from services import (cancel_order, catalog_discount, catalog_public, create_order, get_setting, hash_token,
+                      order_dict, orders_for_tokens, product_dict, threshold, iso_dt)
 
 router = APIRouter(prefix="/api")
 
@@ -31,6 +31,10 @@ class OrderIn(BaseModel):
     note: str = Field(default="", max_length=500)
     customer_name: str = Field(default="", max_length=120)
     items: list[OrderItemIn] = Field(max_length=50)
+    # Mijoz xaritada belgilagan joylashuv (ixtiyoriy): tayyor havola yoki lat/lon
+    map_url: str = Field(default="", max_length=500)
+    lat: float | None = None
+    lon: float | None = None
 
 
 class MyOrdersIn(BaseModel):
@@ -45,21 +49,32 @@ def health(db: Session = Depends(get_db)):
 
 @router.get("/catalog")
 def catalog(db: Session = Depends(get_db)):
-    """Mijozlar katalogi: faqat admin belgilagan umumiy narxlar (products.base_price / optom_price)."""
+    """Mijozlar katalogi: oddiy (asosiy) narx doim qaytadi. Eski optom narxi hech qachon qaytmaydi.
+    Chegirma qoidasi o'chiq bo'lsa katta hajm uchun «Narx kelishiladi» (catalog_price_text) ko'rsatiladi;
+    yoqilgan bo'lsa admin belgilagan chegara + chegirma ishlaydi."""
     prods = db.scalars(select(m.Product).where(m.Product.is_active).order_by(m.Product.id)).all()
-    return {"products": [product_dict(p) for p in prods], "optom_threshold": threshold(db)}
+    cfg = catalog_discount(db)
+    items = []
+    for p in prods:
+        d = product_dict(p)
+        d.pop("optom_price", None)
+        items.append(d)
+    return {"products": items, "optom_threshold": threshold(db), "catalog": cfg}
 
 
 @router.get("/settings/public")
 def settings_public(db: Session = Depends(get_db)):
-    return {k: get_setting(db, k) for k in PUBLIC_SETTINGS}
+    out = {k: get_setting(db, k) for k in PUBLIC_SETTINGS}
+    out.update(catalog_public(db))  # katalog matnlari + chegirma qoidasi (standart qiymatlar bilan)
+    return out
 
 
 @router.post("/orders")
 def post_order(payload: OrderIn, db: Session = Depends(get_db)):
     """Buyurtma. Javobda access_token bir marta qaytadi — mijoz uni saqlaydi (serverda faqat hash)."""
     order, token = create_order(db, phone=payload.phone, address=payload.address, note=payload.note,
-                                customer_name=payload.customer_name, items=payload.items)
+                                customer_name=payload.customer_name, items=payload.items,
+                                map_url=payload.map_url, lat=payload.lat, lon=payload.lon)
     return {**order_dict(order), "access_token": token}
 
 
