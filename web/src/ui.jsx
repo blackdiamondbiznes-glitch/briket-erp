@@ -315,6 +315,9 @@ export function QtyInput({
 }) {
   const cap = Math.max(min, Number(max) || 0)
   const v = Math.min(cap, Math.max(min, Number(value) || 0))
+  // Fokus paytida maydon matni alohida saqlanadi: 0 bo'lsa bo'sh (placeholder "0") ko'rinadi,
+  // shunda Android matnni belgilamaydi va "Nusxa olish" menyusi chiqmaydi.
+  const [draft, setDraft] = useState(null)
   const set = (n) => {
     const x = Math.min(cap, Math.max(min, Math.round(Number(n) || 0)))
     if (x !== v) onChange && onChange(x)
@@ -329,12 +332,38 @@ export function QtyInput({
           type="text"
           inputMode="numeric"
           pattern="[0-9]*"
+          enterKeyHint="done"
           autoComplete="off"
           aria-label={label}
-          value={String(v)}
+          placeholder="0"
+          value={draft !== null ? draft : String(v)}
           disabled={off}
-          onChange={(e) => set(String(e.target.value).replace(/\D/g, '') || 0)}
-          onFocus={(e) => { try { e.target.select() } catch (err) { /* ignore */ } }}
+          onChange={(e) => {
+            const d = String(e.target.value).replace(/\D/g, '').slice(0, 6)
+            setDraft(d)
+            if (d !== '') set(d)
+          }}
+          onFocus={(e) => {
+            const el = e.target
+            setDraft(v === 0 ? '' : String(v))
+            // Matnni belgilamaymiz — kursor oxirida turadi
+            try {
+              const len = String(el.value || '').length
+              requestAnimationFrame(() => {
+                try { if (document.activeElement === el && v !== 0) el.setSelectionRange(len, len) } catch (err) { /* ignore */ }
+              })
+            } catch (err) { /* ignore */ }
+            setTimeout(() => {
+              try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }) } catch (err) { /* ignore */ }
+            }, 150)
+          }}
+          onBlur={() => {
+            if (draft === null) return
+            if (draft === '') set(min)
+            else set(draft)
+            setDraft(null)
+          }}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }}
         />
         <button type="button" onClick={() => set(v + 1)} disabled={off || v >= cap} aria-label="Oshirish">+</button>
       </div>

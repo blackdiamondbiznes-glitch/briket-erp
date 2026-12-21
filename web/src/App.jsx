@@ -68,8 +68,46 @@ function OwnerOnly({ children }) {
   return children
 }
 
+// Android klaviatura ochilganda pastdagi .tabbar kiritilayotgan maydon ustiga chiqib qolmasligi uchun:
+// matn maydoni fokusda bo'lsa body ga "kbd-open" qo'yiladi (CSS mobil ekranda .tabbar ni yashiradi).
+function useKeyboardClass() {
+  useEffect(() => {
+    const SKIP = ['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'hidden', 'range', 'color', 'image']
+    const isField = (el) => {
+      if (!el || !el.tagName) return false
+      const tag = el.tagName
+      if (tag === 'TEXTAREA' || tag === 'SELECT') return !el.disabled
+      if (tag === 'INPUT') return !el.disabled && !el.readOnly && !SKIP.includes(String(el.type || 'text').toLowerCase())
+      return !!el.isContentEditable
+    }
+    let timer = null
+    const onIn = (e) => {
+      if (!isField(e.target)) return
+      if (timer) { clearTimeout(timer); timer = null }
+      document.body.classList.add('kbd-open')
+    }
+    const onOut = () => {
+      if (timer) clearTimeout(timer)
+      // Maydonlar orasida o'tishda miltillamasligi uchun kichik kechikish
+      timer = setTimeout(() => {
+        timer = null
+        if (!isField(document.activeElement)) document.body.classList.remove('kbd-open')
+      }, 120)
+    }
+    document.addEventListener('focusin', onIn)
+    document.addEventListener('focusout', onOut)
+    return () => {
+      document.removeEventListener('focusin', onIn)
+      document.removeEventListener('focusout', onOut)
+      if (timer) clearTimeout(timer)
+      document.body.classList.remove('kbd-open')
+    }
+  }, [])
+}
+
 export default function App() {
   const path = usePath()
+  useKeyboardClass()
   let page
   if (path.startsWith('/mijoz')) page = <MijozApp />
   else if (path.startsWith('/yuk')) page = <YukApp />

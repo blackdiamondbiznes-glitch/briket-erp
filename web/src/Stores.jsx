@@ -116,6 +116,9 @@ export function StorePickSheet({ stores = [], debts = [], value, onSelect, onClo
               aria-label="Do'kon qidirish"
             />
           </div>
+          <button type="button" className="shopadd" onClick={() => setAdding(true)}>
+            <Icon name="i-plus" /> Yangi do'kon qo'shish
+          </button>
           {list.length === 0 && (
             <div className="duemeta" style={{ padding: '4px 2px' }}>
               {term ? `«${q.trim()}» bo'yicha do'kon topilmadi.` : "Hozircha do'kon yo'q."}
@@ -142,9 +145,6 @@ export function StorePickSheet({ stores = [], debts = [], value, onSelect, onClo
               )
             })}
           </div>
-          <button type="button" className="shopadd" onClick={() => setAdding(true)}>
-            <Icon name="i-plus" /> Yangi do'kon qo'shish
-          </button>
         </>
       )}
     </Sheet>
