@@ -801,3 +801,17 @@ html.tg-webapp .cbrand small { display: none; }
 .verifiedphone .ic { width: 16px; height: 16px; }
 .verifiedphone span { font-weight: 600; font-size: 12.5px; }
 .custblock { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+
+/* Yuk xatini tasdiqlash varag'i */
+.yxconfirm-status { display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; border-radius: 14px; padding: 12px 12px; }
+.yxconfirm-status b { font-size: 17px; font-weight: 900; letter-spacing: .02em; }
+.yxconfirm-status small { font-size: 12px; font-weight: 600; opacity: .9; }
+.yxconfirm-status.paid { background: var(--green-soft); color: #14663A; }
+.yxconfirm-status.partial { background: var(--amber-soft); color: #7A5208; }
+.yxconfirm-status.unpaid { background: var(--red-soft); color: #A8221A; }
+.yxconfirm-card { display: flex; flex-direction: column; gap: 2px; }
+.yxconfirm-card .srow b { text-align: right; }
+.yxconfirm-item span { min-width: 0; }
+.yxconfirm-item i { font-style: normal; font-weight: 800; color: var(--coal-900); white-space: nowrap; }
+.pos { color: var(--green) !important; }
+.muted { color: var(--coal-400) !important; }

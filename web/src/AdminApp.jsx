@@ -1338,7 +1338,9 @@ function OrderToYxModal({ order, stores, staffId, staffList = [], toast, onClose
   const [seller, setSeller] = useState(staffId ?? '')
   const [storeId, setStoreId] = useState('')
   const [payType, setPayType] = useState('naqd')
-  const [fullPaid, setFullPaid] = useState(true)
+  // Sukut bo'yicha O'CHIQ — qarzga (to'lanmagan) yoziladi.
+  const [fullPaid, setFullPaid] = useState(false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
   const [paid, setPaid] = useState('')
   const [due, setDue] = useState('')
   const [busy, setBusy] = useState(false)
@@ -1347,7 +1349,12 @@ function OrderToYxModal({ order, stores, staffId, staffList = [], toast, onClose
   const paidFinal = fullPaid ? total : Math.min(Math.max(0, parseInt(paid || '0', 10) || 0), total)
   const debt = total - paidFinal
 
-  const submit = async () => {
+  // «Yuk xati yaratish» — avval tasdiqlash varag'i (hech narsa saqlanmaydi)
+  const submit = () => setConfirmOpen(true)
+
+  // Faqat «Tasdiqlash va saqlash» bosilganda
+  const saveConfirmed = async () => {
+    if (busy) return
     setBusy(true)
     try {
       const yx = await api.post(`/api/orders/${order.id}/to-yukxati`, {
@@ -1364,6 +1371,71 @@ function OrderToYxModal({ order, stores, staffId, staffList = [], toast, onClose
     } finally {
       setBusy(false)
     }
+  }
+
+  const payStatus = paidFinal >= total && total > 0 ? 'paid' : paidFinal > 0 ? 'partial' : 'unpaid'
+
+  if (confirmOpen) {
+    return (
+    <Sheet
+      title="Yuk xatini tasdiqlang"
+      onClose={() => {
+        if (!busy) setConfirmOpen(false)
+      }}
+    >
+      <div className={'yxconfirm-status ' + payStatus} role="status">
+        <b>
+          {payStatus === 'paid' ? "✓ TO'LANGAN" : payStatus === 'partial' ? "QISMAN TO'LANGAN" : "QARZGA (To'lanmagan)"}
+        </b>
+        <small>
+          {payStatus === 'paid'
+            ? "Yuk xati to'liq to'langan holda saqlanadi"
+            : payStatus === 'partial'
+              ? 'Qolgan ' + som(debt) + ' qarz sifatida yoziladi'
+              : "To'lov olinmagan — " + som(debt) + " to'liq qarz sifatida yoziladi"}
+        </small>
+      </div>
+
+      <div className="card yxconfirm-card">
+        <div className="srow"><span>Buyurtma</span><b>№ {order.code}</b></div>
+        <div className="srow"><span>Mijoz</span><b>{order.customer_name}</b></div>
+        <div className="srow"><span>Do'kon</span><b>{storeId ? ((stores || []).find((s) => String(s.id) === String(storeId)) || {}).name || '—' : '— (mijoz nomi bilan)'}</b></div>
+        {staffList.length > 0 && (
+          <div className="srow"><span>Sotuvchi</span><b>{(staffList.find((x) => String(x.id) === String(seller)) || {}).name || '—'}</b></div>
+        )}
+        <div className="srow"><span>Sana</span><b>{dmy(todayInput())}</b></div>
+        <div className="srow"><span>To'lov turi</span><b>{payType === 'karta' ? 'Karta' : 'Naqd'}</b></div>
+      </div>
+
+      <div className="card yxconfirm-card">
+        <div className="slabel" style={{ marginBottom: 2 }}>Mahsulotlar · {order.items.reduce((s, it) => s + it.qty, 0)} dona</div>
+        {order.items.map((it, i) => (
+          <div className="srow yxconfirm-item" key={i}>
+            <span>{it.name} <i>× {it.qty}</i></span>
+            <b>{som(it.line_total)}</b>
+          </div>
+        ))}
+      </div>
+
+      <div className="card yxconfirm-card">
+        <div className="srow total" style={{ borderTop: 'none', marginTop: 0, paddingTop: 0 }}>
+          <span>Jami narx</span><b>{som(total)}</b>
+        </div>
+        <div className="srow"><span>To'langan summa</span><b className={paidFinal > 0 ? 'pos' : ''}>{som(paidFinal)}</b></div>
+        <div className="srow"><span>Qarz (qoldiq)</span><b className={debt > 0 ? 'neg' : 'muted'}>{som(debt)}</b></div>
+        {debt > 0 && due && <div className="srow"><span>Qaytarish muddati</span><b>{dmy(due)}</b></div>}
+      </div>
+
+      <div className="btnrow">
+        <button type="button" className="btn ghost" disabled={busy} onClick={() => setConfirmOpen(false)}>
+          Bekor qilish
+        </button>
+        <button type="button" className="btn primary" disabled={busy} onClick={saveConfirmed}>
+          <Icon name="i-check" /> {busy ? 'Saqlanmoqda…' : 'Tasdiqlash va saqlash'}
+        </button>
+      </div>
+    </Sheet>
+    )
   }
 
   return (

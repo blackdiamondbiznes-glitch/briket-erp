@@ -469,14 +469,18 @@ function SotuvView({ products, threshold, stores, debts = [], staffId, newOrders
   const [storeId, setStoreId] = useState('')
   const [pickStore, setPickStore] = useState(false)
   // «Yuk xati yaratish» bosilganda do'kon tanlanmagan bo'lsa — tanlash varag'i ochiladi;
-  // do'kon tanlangach/qo'shilgach yuk xati avtomatik yaratiladi.
+  // do'kon tanlangach/qo'shilgach yuk xati darhol saqlanmaydi — avval tasdiqlash varag'i ochiladi.
   const [pickForSubmit, setPickForSubmit] = useState(false)
+  // Saqlashdan oldingi tasdiqlash varag'i (qanday saqlanishini ko'rsatadi)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [confirmSid, setConfirmSid] = useState('')
   const [selPick, setSelPick] = useState(null)
   const [customerName, setCustomerName] = useState('')
   const [lines, setLines] = useState({}) // id -> { qty, price: ''|digits, manual }
   const [payType, setPayType] = useState('naqd')
   const [date, setDate] = useState(todayInput())
-  const [fullPaid, setFullPaid] = useState(true)
+  // Sukut bo'yicha O'CHIQ — sotuv qarzga (to'lanmagan) yoziladi, sotuvchi o'zi yoqadi.
+  const [fullPaid, setFullPaid] = useState(false)
   const [paid, setPaid] = useState('')
   const [dueDate, setDueDate] = useState('')
   const [note, setNote] = useState('')
@@ -515,7 +519,21 @@ function SotuvView({ products, threshold, stores, debts = [], staffId, newOrders
   const paidFinal = fullPaid ? total : Math.min(Math.max(0, parseInt(paid || '0', 10) || 0), total)
   const debt = total - paidFinal
 
-  const submit = async (pickedId) => {
+  const resetForm = () => {
+    setStoreId('')
+    setSelPick(null)
+    setCustomerName('')
+    setLines({})
+    setFullPaid(false)
+    setPaid('')
+    setDueDate('')
+    setNote('')
+    setDate(todayInput())
+    setConfirmSid('')
+  }
+
+  // Tekshiruvlar + tasdiqlash varag'ini ochish (bu yerda hech narsa saqlanmaydi)
+  const submit = (pickedId) => {
     const sid = pickedId != null && pickedId !== '' ? String(pickedId) : storeId
     if (buyerType === 'store' && !sid) {
       if (!chosen.length) return toast('Kamida bitta mahsulot tanlang')
@@ -526,11 +544,21 @@ function SotuvView({ products, threshold, stores, debts = [], staffId, newOrders
     if (buyerType === 'other' && !customerName.trim()) return toast('Mijoz ismini kiriting')
     if (!chosen.length) return toast('Kamida bitta mahsulot tanlang')
     for (const p of chosen) {
-      if (lines[p.id].qty > p.stock) return toast(`«${p.name}» omborda ${p.stock} dona qoldi`)
+      if (lines[p.id].qty > p.stock) return toast('«' + p.name + '» omborda ' + p.stock + ' dona qoldi')
     }
-    if (!fullPaid && debt > 0 && !dueDate) {
-      // muddat ixtiyoriy — faqat ogohlantiramiz
+    setConfirmSid(buyerType === 'store' ? sid : '')
+    setConfirmOpen(true)
+  }
+
+  // Faqat «Tasdiqlash va saqlash» bosilganda chaqiriladi
+  const saveConfirmed = async () => {
+    if (saving) return
+    const sid = confirmSid || storeId
+    if (buyerType === 'store' && !sid) {
+      setConfirmOpen(false)
+      return toast("Do'konni tanlang")
     }
+    if (!chosen.length) return
     const items = chosen.map((p) => ({
       product_id: p.id,
       qty: lines[p.id].qty,
@@ -549,7 +577,9 @@ function SotuvView({ products, threshold, stores, debts = [], staffId, newOrders
         due_date: debt > 0 && dueDate ? dueDate : null,
         note: note.trim(),
       })
-      toast(`Yuk xati № ${yx.number} yaratildi`)
+      setConfirmOpen(false)
+      toast('Yuk xati № ' + yx.number + ' yaratildi')
+      resetForm()
       onCreated(yx)
     } catch (e) {
       toast(errText(e))
@@ -557,6 +587,14 @@ function SotuvView({ products, threshold, stores, debts = [], staffId, newOrders
       setSaving(false)
     }
   }
+
+  const payStatus = paidFinal >= total && total > 0 ? 'paid' : paidFinal > 0 ? 'partial' : 'unpaid'
+  const confirmStore =
+    (confirmSid && String(confirmSid) !== String(storeId)
+      ? (debts || []).find((s) => String(s.id) === String(confirmSid)) ||
+        (selPick && String(selPick.id) === String(confirmSid) ? selPick : null) ||
+        (stores || []).find((s) => String(s.id) === String(confirmSid))
+      : null) || selStore
 
   return (
     <>
@@ -741,6 +779,69 @@ function SotuvView({ products, threshold, stores, debts = [], staffId, newOrders
         <Icon name="i-receipt" /> {saving ? 'Yaratilmoqda…' : 'Yuk xati yaratish'}
       </button>
 
+      {confirmOpen && (
+        <Sheet
+          title="Yuk xatini tasdiqlang"
+          onClose={() => {
+            if (!saving) setConfirmOpen(false)
+          }}
+        >
+          <div className={'yxconfirm-status ' + payStatus} role="status">
+            <b>
+              {payStatus === 'paid' ? "✓ TO'LANGAN" : payStatus === 'partial' ? "QISMAN TO'LANGAN" : "QARZGA (To'lanmagan)"}
+            </b>
+            <small>
+              {payStatus === 'paid'
+                ? "Yuk xati to'liq to'langan holda saqlanadi"
+                : payStatus === 'partial'
+                  ? 'Qolgan ' + som(debt) + ' qarz sifatida yoziladi'
+                  : "To'lov olinmagan — " + som(debt) + " to'liq qarz sifatida yoziladi"}
+            </small>
+          </div>
+
+          <div className="card yxconfirm-card">
+            <div className="srow">
+              <span>{buyerType === 'store' ? "Do'kon" : 'Mijoz'}</span>
+              <b>{buyerType === 'store' ? (confirmStore ? confirmStore.name : '—') : customerName.trim()}</b>
+            </div>
+            <div className="srow"><span>Sana</span><b>{dmy(date)}</b></div>
+            <div className="srow"><span>To'lov turi</span><b>{payType === 'karta' ? 'Karta' : 'Naqd'}</b></div>
+          </div>
+
+          <div className="card yxconfirm-card">
+            <div className="slabel" style={{ marginBottom: 2 }}>Mahsulotlar · {count} dona</div>
+            {chosen.map((p) => {
+              const l = lines[p.id]
+              return (
+                <div className="srow yxconfirm-item" key={p.id}>
+                  <span>{p.name} <i>× {l.qty}</i></span>
+                  <b>{som(l.qty * priceFor(p, l))}</b>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="card yxconfirm-card">
+            <div className="srow total" style={{ borderTop: 'none', marginTop: 0, paddingTop: 0 }}>
+              <span>Jami narx</span><b>{som(total)}</b>
+            </div>
+            <div className="srow"><span>To'langan summa</span><b className={paidFinal > 0 ? 'pos' : ''}>{som(paidFinal)}</b></div>
+            <div className="srow"><span>Qarz (qoldiq)</span><b className={debt > 0 ? 'neg' : 'muted'}>{som(debt)}</b></div>
+            {debt > 0 && dueDate && <div className="srow"><span>Qaytarish muddati</span><b>{dmy(dueDate)}</b></div>}
+            {note.trim() && <div className="srow"><span>Izoh</span><b style={{ textAlign: 'right' }}>{note.trim()}</b></div>}
+          </div>
+
+          <div className="btnrow">
+            <button type="button" className="btn ghost" disabled={saving} onClick={() => setConfirmOpen(false)}>
+              Bekor qilish
+            </button>
+            <button type="button" className="btn primary" disabled={saving} onClick={saveConfirmed}>
+              <Icon name="i-check" /> {saving ? 'Saqlanmoqda…' : 'Tasdiqlash va saqlash'}
+            </button>
+          </div>
+        </Sheet>
+      )}
+
       {pickStore && (
         <StorePickSheet
           stores={stores}
@@ -758,6 +859,7 @@ function SotuvView({ products, threshold, stores, debts = [], staffId, newOrders
             if (onStoresChanged) onStoresChanged()
             if (pickForSubmit) {
               setPickForSubmit(false)
+              // Saqlamaymiz — avval tasdiqlash varag'i
               submit(st.id)
             }
           }}
@@ -1683,7 +1785,9 @@ function XabarlarView({ notifs, totalCount, hasMore, onLoadMore, openOrderId, on
 function OrderToYxSheet({ order, stores, staffId, toast, onClose, onSubmit }) {
   const [storeId, setStoreId] = useState('')
   const [payType, setPayType] = useState('naqd')
-  const [fullPaid, setFullPaid] = useState(true)
+  // Sukut bo'yicha O'CHIQ — qarzga (to'lanmagan) yoziladi.
+  const [fullPaid, setFullPaid] = useState(false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
   const [paid, setPaid] = useState('')
   const [dueDate, setDueDate] = useState('')
   const [saving, setSaving] = useState(false)
@@ -1692,7 +1796,12 @@ function OrderToYxSheet({ order, stores, staffId, toast, onClose, onSubmit }) {
   const paidFinal = fullPaid ? total : Math.min(Math.max(0, parseInt(paid || '0', 10) || 0), total)
   const debt = total - paidFinal
 
-  const submit = async () => {
+  // «Yuk xati yaratish» — avval tasdiqlash varag'i (hech narsa saqlanmaydi)
+  const submit = () => setConfirmOpen(true)
+
+  // Faqat «Tasdiqlash va saqlash» bosilganda
+  const saveConfirmed = async () => {
+    if (saving) return
     setSaving(true)
     const ok = await onSubmit({
       store_id: storeId ? Number(storeId) : null,
@@ -1703,6 +1812,68 @@ function OrderToYxSheet({ order, stores, staffId, toast, onClose, onSubmit }) {
     })
     setSaving(false)
     if (!ok) return
+  }
+
+  const payStatus = paidFinal >= total && total > 0 ? 'paid' : paidFinal > 0 ? 'partial' : 'unpaid'
+
+  if (confirmOpen) {
+    return (
+    <Sheet
+      title="Yuk xatini tasdiqlang"
+      onClose={() => {
+        if (!saving) setConfirmOpen(false)
+      }}
+    >
+      <div className={'yxconfirm-status ' + payStatus} role="status">
+        <b>
+          {payStatus === 'paid' ? "✓ TO'LANGAN" : payStatus === 'partial' ? "QISMAN TO'LANGAN" : "QARZGA (To'lanmagan)"}
+        </b>
+        <small>
+          {payStatus === 'paid'
+            ? "Yuk xati to'liq to'langan holda saqlanadi"
+            : payStatus === 'partial'
+              ? 'Qolgan ' + som(debt) + ' qarz sifatida yoziladi'
+              : "To'lov olinmagan — " + som(debt) + " to'liq qarz sifatida yoziladi"}
+        </small>
+      </div>
+
+      <div className="card yxconfirm-card">
+        <div className="srow"><span>Buyurtma</span><b>№ {order.code}</b></div>
+        <div className="srow"><span>Mijoz</span><b>{order.customer_name}</b></div>
+        <div className="srow"><span>Do'kon</span><b>{storeId ? ((stores || []).find((s) => String(s.id) === String(storeId)) || {}).name || '—' : '— (mijoz nomi bilan)'}</b></div>
+        <div className="srow"><span>Sana</span><b>{dmy(todayInput())}</b></div>
+        <div className="srow"><span>To'lov turi</span><b>{payType === 'karta' ? 'Karta' : 'Naqd'}</b></div>
+      </div>
+
+      <div className="card yxconfirm-card">
+        <div className="slabel" style={{ marginBottom: 2 }}>Mahsulotlar · {order.items.reduce((s, it) => s + it.qty, 0)} dona</div>
+        {order.items.map((it, i) => (
+          <div className="srow yxconfirm-item" key={i}>
+            <span>{it.name} <i>× {it.qty}</i></span>
+            <b>{som(it.line_total)}</b>
+          </div>
+        ))}
+      </div>
+
+      <div className="card yxconfirm-card">
+        <div className="srow total" style={{ borderTop: 'none', marginTop: 0, paddingTop: 0 }}>
+          <span>Jami narx</span><b>{som(total)}</b>
+        </div>
+        <div className="srow"><span>To'langan summa</span><b className={paidFinal > 0 ? 'pos' : ''}>{som(paidFinal)}</b></div>
+        <div className="srow"><span>Qarz (qoldiq)</span><b className={debt > 0 ? 'neg' : 'muted'}>{som(debt)}</b></div>
+        {debt > 0 && dueDate && <div className="srow"><span>Qaytarish muddati</span><b>{dmy(dueDate)}</b></div>}
+      </div>
+
+      <div className="btnrow">
+        <button type="button" className="btn ghost" disabled={saving} onClick={() => setConfirmOpen(false)}>
+          Bekor qilish
+        </button>
+        <button type="button" className="btn primary" disabled={saving} onClick={saveConfirmed}>
+          <Icon name="i-check" /> {saving ? 'Saqlanmoqda…' : 'Tasdiqlash va saqlash'}
+        </button>
+      </div>
+    </Sheet>
+    )
   }
 
   return (
